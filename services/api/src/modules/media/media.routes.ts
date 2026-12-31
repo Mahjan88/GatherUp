@@ -10,7 +10,7 @@ export async function mediaRoutes(app: FastifyInstance) {
   // GET /api/media/event/:eventId
   app.get('/event/:eventId', async (request, reply) => {
     const { eventId } = request.params as { eventId: string };
-    const media = await service.getEventMedia(eventId);
+    const media = await service.getEventMedia(eventId, request.userId!);
     return reply.send({ data: media });
   });
 

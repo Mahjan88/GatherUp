@@ -46,6 +46,68 @@ RETURNS BOOLEAN AS $$
   );
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '';
 
+-- Event chat and photo/video rules. The settings live in events.settings
+-- (camelCase, as the API saves them):
+--   { "chatEnabled": true,  "whoCanChat": "invitees",
+--     "mediaEnabled": true, "whoCanShareMedia": "invitees" }
+--   chatEnabled / mediaEnabled  false turns it off for everyone (default true)
+--   whoCanChat / whoCanShareMedia
+--     "hosts"    only the host and co-hosts can post or add
+--     "invitees" (default) hosts plus anyone invited to or joined in the event
+-- People who aren't invited (including members who declined, were removed or
+-- whose join request is still pending) can't read or see either one, even on
+-- public events.
+
+-- Hosts and co-hosts, including the event's host_id
+CREATE OR REPLACE FUNCTION public.is_event_host_or_cohost(p_event_id UUID)
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.events
+    WHERE id = p_event_id AND host_id = auth.uid()
+  ) OR EXISTS (
+    SELECT 1 FROM public.event_members
+    WHERE event_id = p_event_id
+      AND user_id = auth.uid()
+      AND role IN ('host', 'cohost')
+      AND status IN ('invited', 'joined')
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '';
+
+-- Anyone invited to or joined in the event, plus its hosts
+CREATE OR REPLACE FUNCTION public.is_event_invitee(p_event_id UUID)
+RETURNS BOOLEAN AS $$
+  SELECT public.is_event_host_or_cohost(p_event_id)
+    OR public.has_event_membership(p_event_id, ARRAY['invited', 'joined']);
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '';
+
+CREATE OR REPLACE FUNCTION public.can_post_in_event_chat(p_event_id UUID)
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.events e
+    WHERE e.id = p_event_id
+      AND e.deleted_at IS NULL
+      AND COALESCE((e.settings ->> 'chatEnabled')::BOOLEAN, TRUE)
+      AND CASE COALESCE(e.settings ->> 'whoCanChat', 'invitees')
+        WHEN 'hosts' THEN public.is_event_host_or_cohost(p_event_id)
+        ELSE public.is_event_invitee(p_event_id)
+      END
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '';
+
+CREATE OR REPLACE FUNCTION public.can_share_event_media(p_event_id UUID)
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.events e
+    WHERE e.id = p_event_id
+      AND e.deleted_at IS NULL
+      AND COALESCE((e.settings ->> 'mediaEnabled')::BOOLEAN, TRUE)
+      AND CASE COALESCE(e.settings ->> 'whoCanShareMedia', 'invitees')
+        WHEN 'hosts' THEN public.is_event_host_or_cohost(p_event_id)
+        ELSE public.is_event_invitee(p_event_id)
+      END
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '';
+
 CREATE OR REPLACE FUNCTION public.is_community_admin(p_community_id UUID)
 RETURNS BOOLEAN AS $$
   SELECT EXISTS (
@@ -149,24 +211,24 @@ CREATE POLICY "Hosts can remove members" ON public.event_members
 
 DROP POLICY "Event members can view messages" ON public.event_message;
 CREATE POLICY "Event members can view messages" ON public.event_message
-  FOR SELECT USING (public.has_event_membership(event_id, ARRAY['joined']));
+  FOR SELECT USING (public.is_event_invitee(event_id));
 
 DROP POLICY "Event members can send messages" ON public.event_message;
 CREATE POLICY "Event members can send messages" ON public.event_message
   FOR INSERT WITH CHECK (
     sender_id = auth.uid()
-    AND public.has_event_membership(event_id, ARRAY['joined'])
+    AND public.can_post_in_event_chat(event_id)
   );
 
 DROP POLICY "Event members can view media" ON public.event_media;
 CREATE POLICY "Event members can view media" ON public.event_media
-  FOR SELECT USING (public.has_event_membership(event_id, ARRAY['joined']));
+  FOR SELECT USING (public.is_event_invitee(event_id));
 
 DROP POLICY "Event members can upload media" ON public.event_media;
 CREATE POLICY "Event members can upload media" ON public.event_media
   FOR INSERT WITH CHECK (
     uploader_id = auth.uid()
-    AND public.has_event_membership(event_id, ARRAY['joined'])
+    AND public.can_share_event_media(event_id)
   );
 
 DROP POLICY "Hosts can delete any event media" ON public.event_media;

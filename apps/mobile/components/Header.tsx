@@ -4,6 +4,8 @@ import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { ScreenHeader, IconButton, IconName } from './ui';
 import { colors, radius, GUTTER } from '../theme';
+import { useAuth } from '../contexts/AuthContext';
+import { profilePlace } from '../lib/location';
 
 interface HeaderProps {
   /** Large left-aligned title. Omit to show the brand bar (logo + location). */
@@ -68,13 +70,16 @@ export default function Header({
   showLogo,
   showNotificationBell = true,
   unreadNotificationCount = 0,
-  location = 'San Jose, CA',
+  location,
   rightIcon,
   onRightPress,
   rightElement,
   children,
 }: HeaderProps) {
   const router = useRouter();
+  const { profile } = useAuth();
+  const place =
+    location ?? (profilePlace(profile?.city, profile?.state) || 'Set your city');
 
   const bell = showNotificationBell ? (
     <IconButton
@@ -107,7 +112,7 @@ export default function Header({
               color={colors.primary}
             />
             <Text style={styles.locationText} numberOfLines={1}>
-              {location}
+              {place}
             </Text>
           </TouchableOpacity>
           <View style={{ flex: 1 }} />

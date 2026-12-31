@@ -119,3 +119,9 @@ secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
 
 [analytics]
 enabled = false
+
+# No edge functions yet (no supabase/functions folder). Its runtime downloads
+# code from deno.land at startup, which fails behind networks that inspect
+# HTTPS ("invalid peer certificate: UnknownIssuer") and stops supabase start.
+[edge_runtime]
+enabled = false

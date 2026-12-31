@@ -54,6 +54,10 @@ interface EventDetail {
   agenda: { time: string; title: string }[];
   /** Current user's membership status, if any. */
   myStatus?: string;
+  /** Made from a Ticketmaster show: the creator invites, they don't host */
+  isTicketmaster: boolean;
+  /** The signed-in user created this event */
+  isMine: boolean;
 }
 
 const fullName = (u: { first_name: string; last_name: string | null }) =>
@@ -106,8 +110,8 @@ async function fetchEventDetail(
     city: e.city_region ?? '',
     coordinates: lat != null && lng != null ? { lat, lng } : undefined,
     isPrivate: e.visibility !== 'public',
-    isFree: settings.is_free === true,
-    isGroupChatEnabled: settings.chat_enabled !== false,
+    isFree: (settings.ticketType ?? 'free') === 'free',
+    isGroupChatEnabled: settings.chatEnabled !== false,
     category: e.category,
     tags: Array.isArray(settings.tags) ? settings.tags : [],
     goingCount: going.length,
@@ -122,8 +126,10 @@ async function fetchEventDetail(
         name: fullName(m.user!),
         avatar: m.user!.avatar_url ?? '',
       })),
-    agenda: Array.isArray(settings.agenda) ? settings.agenda : [],
+    agenda: Array.isArray(settings.agendaItems) ? settings.agendaItems : [],
     myStatus: e.members?.find((m) => m.user_id === userId)?.status,
+    isTicketmaster: e.external_event_id != null,
+    isMine: !!userId && e.host_id === userId,
   };
 }
 
@@ -318,7 +324,8 @@ export default function EventDetailScreen() {
             />
             <View style={{ flex: 1 }}>
               <Text style={styles.hostName} numberOfLines={1}>
-                Hosted by {event.organizer}
+                {event.isTicketmaster ? 'Invited by' : 'Hosted by'}{' '}
+                {event.organizer}
               </Text>
               {!!event.communityName && (
                 <Text style={typography.caption} numberOfLines={1}>
@@ -326,12 +333,15 @@ export default function EventDetailScreen() {
                 </Text>
               )}
             </View>
-            <Button
-              label={following ? 'Following' : 'Follow'}
-              variant={following ? 'soft' : 'outline'}
-              size="sm"
-              onPress={() => setFollowing((f) => !f)}
-            />
+            {/* TODO: save follows (user_follows table); for now on-screen only */}
+            {!event.isMine && (
+              <Button
+                label={following ? 'Following' : 'Follow'}
+                variant={following ? 'soft' : 'outline'}
+                size="sm"
+                onPress={() => setFollowing((f) => !f)}
+              />
+            )}
           </View>
 
           {/* Meta rows */}

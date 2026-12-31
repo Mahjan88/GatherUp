@@ -11,8 +11,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing, typography, GUTTER } from '../theme';
+import { useKeyboardHeight } from '../lib/keyboard';
 
 const { height } = Dimensions.get('window');
+/** Room left above the sheet for the status bar when the keyboard is open */
+const KEYBOARD_TOP_GAP = 60;
 
 interface SlideUpModalProps {
   visible: boolean;
@@ -33,6 +36,18 @@ export default function SlideUpModal({
   minHeight = 0.6,
   maxHeight = 0.85,
 }: SlideUpModalProps) {
+  const keyboardHeight = useKeyboardHeight();
+  // With the keyboard up, fit the sheet in the space above it
+  const sizing = keyboardHeight
+    ? {
+        // A fixed height: the scrolling content collapses with only a max
+        height: Math.min(
+          height * maxHeight,
+          height - keyboardHeight - KEYBOARD_TOP_GAP
+        ),
+      }
+    : { minHeight: height * minHeight, maxHeight: height * maxHeight };
+
   return (
     <Modal
       visible={visible}
@@ -40,12 +55,13 @@ export default function SlideUpModal({
       transparent={true}
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
+      {/* Lifts the sheet above the keyboard when a field inside is focused */}
+      <View style={[styles.modalOverlay, { paddingBottom: keyboardHeight }]}>
         <Pressable style={styles.modalOverlayTouchable} onPress={onClose} />
         <View
           style={[
             styles.modalContainer,
-            { minHeight: height * minHeight, maxHeight: height * maxHeight },
+            sizing,
           ]}
         >
           {/* Grabber */}

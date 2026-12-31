@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { View, StyleSheet, ScrollView, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+import { useAuth } from '../../contexts/AuthContext';
 import Header from '../../components/Header';
 import EventCard, { EventCardData } from '../../components/EventCard';
 import {
@@ -23,18 +26,28 @@ const FILTERS: { value: MyEventsFilter; label: string }[] = [
   { value: 'past', label: 'Past' },
 ];
 
-// TODO: Replace with real data from API
-const UPCOMING_EVENTS: EventCardData[] = [];
-const HOSTING_EVENTS: EventCardData[] = [];
+// TODO: Replace with real data from API (saved events aren't stored yet)
 const SAVED_EVENTS: EventCardData[] = [];
-const PAST_EVENTS: EventCardData[] = [];
 
-const EVENTS_BY_FILTER: Record<MyEventsFilter, EventCardData[]> = {
-  upcoming: UPCOMING_EVENTS,
-  hosting: HOSTING_EVENTS,
-  saved: SAVED_EVENTS,
-  past: PAST_EVENTS,
-};
+/** A row from GET /api/events/hosted or /joined (Drizzle's camelCase columns) */
+interface EventRow {
+  id: string;
+  title: string;
+  hostId: string;
+  externalEventId: string | null;
+  coverImageUrl: string | null;
+  startTime: string;
+  location: string | null;
+  cityRegion: string | null;
+  isOnline: boolean;
+  visibility: 'public' | 'private' | 'invite_only';
+  deletedAt: string | null;
+  /** Only on /joined rows */
+  hostName?: string | null;
+  hostAvatarUrl?: string | null;
+}
+
+const isPast = (e: EventRow) => new Date(e.startTime).getTime() < Date.now();
 
 const EMPTY_COPY: Record<
   MyEventsFilter,
@@ -70,8 +83,57 @@ const EMPTY_COPY: Record<
 export default function MyEventsScreen() {
   const router = useRouter();
   const [filter, setFilter] = useState<MyEventsFilter>('upcoming');
+  const { session, profile } = useAuth();
 
-  const events = EVENTS_BY_FILTER[filter];
+  const userId = session?.user.id;
+  // Hosting: events you set up yourself. Upcoming / Past: everything you're
+  // going to, including Ticketmaster shows you made a plan for.
+  const hosted = useQuery({
+    queryKey: ['hosted-events', userId],
+    queryFn: () => api.events.getHosted() as Promise<{ data: EventRow[] }>,
+    enabled: !!session,
+  });
+  const joined = useQuery({
+    queryKey: ['joined-events', userId],
+    queryFn: () => api.events.getJoined() as Promise<{ data: EventRow[] }>,
+    enabled: !!session,
+  });
+  const myName =
+    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') ||
+    'You';
+  const toCard = (e: EventRow): EventCardData => {
+    const mine = e.hostId === userId;
+    return {
+      id: e.id,
+      title: e.title,
+      image: e.coverImageUrl ?? '',
+      date: new Date(e.startTime),
+      location: e.isOnline
+        ? 'Online event'
+        : [e.location, e.cityRegion].filter(Boolean).join(', '),
+      hostName: mine ? myName : (e.hostName ?? 'Host'),
+      hostAvatar: (mine ? profile?.avatar_url : e.hostAvatarUrl) ?? undefined,
+      rsvpStatus: 'going',
+      isPast: isPast(e),
+      isPrivate: e.visibility !== 'public',
+    };
+  };
+  const hostingEvents = (hosted.data?.data ?? [])
+    .filter((e) => !e.deletedAt && !e.externalEventId)
+    .map(toCard);
+  const joinedRows = (joined.data?.data ?? []).filter((e) => !e.deletedAt);
+  const upcomingEvents = joinedRows
+    .filter((e) => !isPast(e))
+    .sort((a, b) => a.startTime.localeCompare(b.startTime))
+    .map(toCard);
+  const pastEvents = joinedRows.filter(isPast).map(toCard);
+
+  const events: EventCardData[] = {
+    upcoming: upcomingEvents,
+    hosting: hostingEvents,
+    saved: SAVED_EVENTS,
+    past: pastEvents,
+  }[filter];
   const empty = EMPTY_COPY[filter];
 
   const onEmptyAction = () => {

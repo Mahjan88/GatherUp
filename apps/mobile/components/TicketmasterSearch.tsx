@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import {
   View,
   Text,
@@ -6,6 +7,9 @@ import {
   TouchableOpacity,
   Image,
   ActivityIndicator,
+  type ImageStyle,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError } from '@gatherup/api-client';
@@ -15,7 +19,7 @@ import type {
 } from '@gatherup/types';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { getUserLocation } from '../lib/location';
+import { getUserLocation, profilePlace } from '../lib/location';
 import { Button, TextField } from './ui';
 import { colors, radius, spacing, typography } from '../theme';
 
@@ -24,7 +28,39 @@ const isLink = (value: string) => /^https?:\/\//i.test(value.trim());
 const isUnauthorized = (error: unknown) =>
   error instanceof ApiError && error.statusCode === 401;
 
-function formatWhen(e: TicketmasterEvent) {
+/** Shows within this distance are listed under "Shows near …" */
+const NEAR_MILES = 100;
+
+const COUNTRY_NAMES: Record<string, string> = {
+  US: 'United States',
+  CA: 'Canada',
+};
+
+/**
+ * Splits distance-sorted results into shows near the user and everything
+ * else, e.g. "Shows near Seattle, WA" then "Shows in United States".
+ */
+function groupByDistance(events: TicketmasterEvent[], place: string) {
+  const isNear = (e: TicketmasterEvent) =>
+    e.distanceMiles !== null && e.distanceMiles <= NEAR_MILES;
+  const rest = events.filter((e) => !isNear(e));
+  const countries = Object.keys(COUNTRY_NAMES)
+    .filter((code) => rest.some((e) => e.countryCode === code))
+    .map((code) => COUNTRY_NAMES[code]);
+  const sections = [
+    { title: `Shows near ${place}`, events: events.filter(isNear) },
+  ];
+  // The near section stays even when empty, to say nothing is close by
+  if (rest.length) {
+    sections.push({
+      title: `Shows in ${countries.join(' and ') || 'other cities'}`,
+      events: rest,
+    });
+  }
+  return sections;
+}
+
+export function formatWhen(e: TicketmasterEvent) {
   if (!e.localDate) return 'Date TBA';
   const date = new Date(`${e.localDate}T${e.localTime ?? '00:00:00'}`);
   return date.toLocaleString(undefined, {
@@ -48,10 +84,10 @@ export default function TicketmasterSearch({
     city: string;
   } | null>(null);
 
-  // Asked once when this opens, so results can be sorted nearest first
+  // Looked up once when this opens, so results can be sorted nearest first
   const location = useQuery({
-    queryKey: ['user-location', profile?.city ?? null],
-    queryFn: () => getUserLocation(profile?.city),
+    queryKey: ['user-location', profile?.city ?? null, profile?.state ?? null],
+    queryFn: () => getUserLocation(profile?.city, profile?.state),
     enabled: !!session,
     staleTime: 10 * 60 * 1000,
     retry: false,
@@ -101,11 +137,17 @@ export default function TicketmasterSearch({
         ? data.attraction
           ? `Upcoming shows for ${data.attraction.name}. Pick a date.`
           : 'No artist found for that link.'
-        : near && results.length > 1
-          ? near.source === 'device'
-            ? 'Nearest to you first'
-            : `Nearest to ${profile?.city} first`
-          : null;
+        : null;
+  // A confirmed link is a single show, so it isn't grouped
+  const sections =
+    near && results.length > 0 && !(data?.kind === 'event' && data.match)
+      ? groupByDistance(
+          results,
+          near.source === 'profile'
+            ? profilePlace(profile?.city, profile?.state)
+            : 'you'
+        )
+      : [{ title: null, events: results }];
   const linkMode = isLink(keyword);
   const anyError = error || importMutation.error;
 
@@ -181,48 +223,83 @@ export default function TicketmasterSearch({
         </Text>
       )}
 
-      <View style={styles.results}>
-        {results.map((e) => (
-          <TouchableOpacity
-            key={e.id}
-            style={styles.result}
-            onPress={() => importMutation.mutate(e)}
-            disabled={importMutation.isPending}
-            activeOpacity={0.8}
-          >
-            {e.imageUrl ? (
-              <Image source={{ uri: e.imageUrl }} style={styles.thumb} />
-            ) : (
-              <View style={styles.thumb} />
+      {!isFetching &&
+        sections.map((section) => (
+          <View key={section.title ?? 'results'} style={styles.results}>
+            {section.title && (
+              <Text style={styles.sectionTitle}>{section.title}</Text>
             )}
-            <View style={{ flex: 1 }}>
-              <Text style={styles.resultTitle} numberOfLines={2}>
-                {e.name}
+            {section.title && section.events.length === 0 && (
+              <Text style={styles.emptyText}>
+                No upcoming shows within {NEAR_MILES} miles
               </Text>
-              <Text style={styles.resultMeta}>{formatWhen(e)}</Text>
-              <Text style={styles.resultMeta} numberOfLines={1}>
-                {[
-                  e.venueName,
-                  e.cityRegion,
-                  e.distanceMiles !== null &&
-                    `${Math.round(e.distanceMiles).toLocaleString()} mi`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-            </View>
-            {importMutation.isPending &&
-              importMutation.variables?.id === e.id && (
-                <ActivityIndicator color={colors.primary} />
-              )}
-          </TouchableOpacity>
+            )}
+            {section.events.map((e) => (
+              <TouchableOpacity
+                key={e.id}
+                style={styles.result}
+                onPress={() => importMutation.mutate(e)}
+                disabled={importMutation.isPending}
+                activeOpacity={0.8}
+              >
+                <ShowImage uri={e.imageUrl} style={styles.thumb} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.resultTitle} numberOfLines={2}>
+                    {e.name}
+                  </Text>
+                  <Text style={styles.resultMeta}>{formatWhen(e)}</Text>
+                  <Text style={styles.resultMeta} numberOfLines={1}>
+                    {[
+                      e.venueName,
+                      e.cityRegion,
+                      e.distanceMiles !== null &&
+                        `${Math.round(e.distanceMiles).toLocaleString()} mi`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
+                {importMutation.isPending &&
+                  importMutation.variables?.id === e.id && (
+                    <ActivityIndicator color={colors.primary} />
+                  )}
+              </TouchableOpacity>
+            ))}
+          </View>
         ))}
-      </View>
 
       <Text style={styles.attribution}>
         Event data provided by Ticketmaster
       </Text>
     </View>
+  );
+}
+
+/**
+ * A show's picture, or a ticket icon when there is none or it fails to load
+ * (for example when a network proxy's certificate isn't trusted on the device).
+ */
+export function ShowImage({
+  uri,
+  style,
+}: {
+  uri: string | null;
+  style: StyleProp<ImageStyle>;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!uri || failed) {
+    return (
+      <View style={[style as StyleProp<ViewStyle>, styles.imageFallback]}>
+        <Ionicons name="ticket-outline" size={22} color={colors.textMuted} />
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      onError={() => setFailed(true)}
+    />
   );
 }
 
@@ -263,6 +340,10 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     gap: spacing.sm,
   },
+  sectionTitle: {
+    ...typography.label,
+    marginBottom: spacing.xs,
+  },
   result: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -272,6 +353,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
+  },
+  imageFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceAlt,
   },
   thumb: {
     width: 88,

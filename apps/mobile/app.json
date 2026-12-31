@@ -40,7 +40,8 @@
         {
           "locationWhenInUsePermission": "GatherUp uses your location to show events near you first."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ]
   }
 }

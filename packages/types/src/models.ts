@@ -150,9 +150,16 @@ export type RecurrenceHint = 'weekly' | 'biweekly' | 'monthly' | 'custom';
 export type EventPrivacy = 'public' | 'private' | 'invite-only';
 export type GuestListVisibility = 'everyone' | 'attendees' | 'hidden';
 export type RsvpOption = 'three-way' | 'two-way';
-export type ChatPermission = 'hosts' | 'attendees';
-export type MediaPermission = 'hosts' | 'attendees' | 'everyone';
-export type UploadPermission = 'attendees' | 'hosts';
+/** 'invitees' = hosts plus anyone invited to or joined in the event */
+export type ChatPermission = 'hosts' | 'invitees';
+/** Who can share photos & videos; same audiences as ChatPermission */
+export type MediaPermission = 'hosts' | 'invitees';
+export type ReminderUnit = 'days' | 'hours';
+/** "{amount} {unit} before the event starts" */
+export interface EventReminder {
+  amount: number;
+  unit: ReminderUnit;
+}
 export type FeedbackVisibility = 'public' | 'attendees_only' | 'host_only';
 export type EventCategory =
   | 'networking'
@@ -203,10 +210,9 @@ export interface EventSettings {
   rsvpDeadline?: Date | null;
   chatEnabled?: boolean;
   whoCanChat?: ChatPermission;
-  whoCanPostMedia?: MediaPermission;
-  whoCanUpload?: UploadPermission;
-  reminder24h?: boolean;
-  reminder1h?: boolean;
+  mediaEnabled?: boolean;
+  whoCanShareMedia?: MediaPermission;
+  reminders?: EventReminder[];
   hasAgenda?: boolean;
   agendaItems?: AgendaItem[];
   whatToBring?: string | null;

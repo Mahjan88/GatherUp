@@ -18,7 +18,12 @@ export async function messagingRoutes(app: FastifyInstance) {
   app.get('/event/:eventId', async (request, reply) => {
     const { eventId } = request.params as { eventId: string };
     const query = messagesQuerySchema.parse(request.query);
-    const messages = await service.getEventMessages(eventId, query.limit, query.before);
+    const messages = await service.getEventMessages(
+      eventId,
+      request.userId!,
+      query.limit,
+      query.before
+    );
     return reply.send({ data: messages });
   });
 
