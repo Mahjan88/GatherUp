@@ -40,7 +40,7 @@ export default function SignupScreen() {
   const handleSendCode = () => {
     // TODO: Implement actual phone verification
     setShowPhoneVerification(false);
-    router.replace('/(tabs)/explore');
+    router.replace('/(tabs)/home');
   };
 
   return (

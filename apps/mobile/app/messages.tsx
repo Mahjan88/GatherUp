@@ -9,8 +9,8 @@ import {
   PanResponder,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import Header from '../../components/Header';
-import SlideUpModal from '../../components/SlideUpModal';
+import Header from '../components/Header';
+import SlideUpModal from '../components/SlideUpModal';
 import {
   Avatar,
   Chip,
@@ -18,7 +18,7 @@ import {
   Ionicons,
   IconName,
   SearchBar,
-} from '../../components/ui';
+} from '../components/ui';
 import {
   colors,
   radius,
@@ -26,7 +26,7 @@ import {
   spacing,
   typography,
   GUTTER,
-} from '../../theme';
+} from '../theme';
 
 type ChatFilter = 'all' | 'personal' | 'groups' | 'unread' | 'archived';
 
@@ -421,6 +421,7 @@ export default function MessagesScreen() {
     <View style={styles.container}>
       <Header
         title="Messages"
+        showBack
         rightElement={
           <TouchableOpacity
             onPress={() => setIsEditMode(!isEditMode)}

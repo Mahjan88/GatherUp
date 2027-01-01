@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@gatherup/api-client';
 import { api } from '../../lib/api';
+import { geocodePlace } from '../../lib/location';
 import type {
   ImportedTicketmasterEvent,
   TicketmasterEvent,
@@ -566,8 +567,20 @@ export default function CreateEventScreen() {
 
   const queryClient = useQueryClient();
   const createMutation = useMutation({
-    mutationFn: (payload: Record<string, unknown>) =>
-      api.events.create(payload),
+    mutationFn: async (payload: Record<string, unknown>) => {
+      // Ticketmaster shows come with coordinates; look up typed addresses so
+      // the event can appear under "Near You"
+      const place = [payload.address, payload.cityRegion]
+        .filter(Boolean)
+        .join(', ');
+      if (payload.latitude == null && place) {
+        const match = await geocodePlace(place);
+        if (match) {
+          payload = { ...payload, latitude: match.lat, longitude: match.lng };
+        }
+      }
+      return api.events.create(payload);
+    },
     onSuccess: ({ data }) => {
       queryClient.invalidateQueries({ queryKey: ['events'] });
       queryClient.invalidateQueries({ queryKey: ['hosted-events'] });

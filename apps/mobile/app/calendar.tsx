@@ -7,9 +7,9 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import Header from '../../components/Header';
-import { IconButton, EmptyState, Ionicons } from '../../components/ui';
-import { colors, radius, spacing, typography, GUTTER } from '../../theme';
+import Header from '../components/Header';
+import { IconButton, EmptyState, Ionicons } from '../components/ui';
+import { colors, radius, spacing, typography, GUTTER } from '../theme';
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = [
@@ -188,7 +188,7 @@ export default function CalendarScreen() {
               title="No events on this day"
               message="Pick another date or find something new to do."
               actionLabel="Explore events"
-              onAction={() => router.push('/(tabs)/explore')}
+              onAction={() => router.push('/discover')}
             />
           )}
         </View>

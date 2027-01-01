@@ -44,7 +44,7 @@ function useAuthRedirect(enabled: boolean) {
     const inAuthGroup = group === '(auth)';
 
     if (!session && isGuest) {
-      if (inAuthGroup) router.replace('/(tabs)/explore');
+      if (inAuthGroup) router.replace('/(tabs)/home');
     } else if (!session) {
       if (!inAuthGroup) router.replace('/(auth)/welcome');
     } else if (!isOnboarded) {
@@ -52,7 +52,7 @@ function useAuthRedirect(enabled: boolean) {
         router.replace('/(auth)/profile-setup');
       }
     } else if (inAuthGroup) {
-      router.replace('/(tabs)/explore');
+      router.replace('/(tabs)/home');
     }
   }, [enabled, loading, session, isOnboarded, isGuest, segments, router]);
 }
@@ -107,6 +107,12 @@ function RootNavigator() {
         >
           <Stack.Screen name="(auth)" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="messages" options={{ headerShown: false }} />
+          <Stack.Screen name="calendar" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="notifications"
+            options={{ headerShown: false }}
+          />
           <Stack.Screen
             name="compose"
             options={{

@@ -9,6 +9,7 @@ export default function DiscoverLayout() {
         contentStyle: { backgroundColor: colors.background },
       }}
     >
+      <Stack.Screen name="index" />
       <Stack.Screen name="events" />
       <Stack.Screen name="communities" />
     </Stack>

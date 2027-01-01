@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import Header from '../../components/Header';
 import {
   Avatar,
@@ -19,6 +20,13 @@ import {
   SearchBar,
 } from '../../components/ui';
 import {
+  fetchCommunities,
+  useCommunityFollows,
+  type CommunityFilter,
+  type CommunitySummary,
+} from '../../lib/communities';
+import { useAuth } from '../../contexts/AuthContext';
+import {
   colors,
   radius,
   shadows,
@@ -27,18 +35,6 @@ import {
   GUTTER,
 } from '../../theme';
 
-interface CommunityItem {
-  id: string;
-  name: string;
-  city: string | null;
-  category: string;
-  member_count: number;
-  cover_image_url: string | null;
-  description: string | null;
-}
-
-type CommunityFilter = 'for-you' | 'nearby' | 'popular' | 'new';
-
 const FILTERS: { value: CommunityFilter; label: string }[] = [
   { value: 'for-you', label: 'For You' },
   { value: 'nearby', label: 'Nearby' },
@@ -46,21 +42,7 @@ const FILTERS: { value: CommunityFilter; label: string }[] = [
   { value: 'new', label: 'New' },
 ];
 
-const PAGE_SIZE = 5;
-
-// TODO: Replace with real API call
-const ALL_COMMUNITIES: CommunityItem[] = [];
-
-// TODO: Replace with real API call
-// GET /api/communities?nearby=true&limit=5&offset=0
-async function fetchCommunities(params: {
-  limit: number;
-  offset: number;
-}): Promise<CommunityItem[]> {
-  // Simulate network delay
-  await new Promise((r) => setTimeout(r, 600));
-  return ALL_COMMUNITIES.slice(params.offset, params.offset + params.limit);
-}
+const PAGE_SIZE = 10;
 
 const formatCount = (n: number): string =>
   n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`;
@@ -69,14 +51,14 @@ const AVATAR_SIZE = 52;
 
 function CommunityCard({
   item,
-  joined,
+  following,
   onPress,
-  onJoin,
+  onFollow,
 }: {
-  item: CommunityItem;
-  joined: boolean;
+  item: CommunitySummary;
+  following: boolean;
   onPress: () => void;
-  onJoin: () => void;
+  onFollow: () => void;
 }) {
   const meta = [`${formatCount(item.member_count)} members`, item.city]
     .filter(Boolean)
@@ -95,10 +77,10 @@ function CommunityCard({
         <View style={styles.cardTop}>
           <Avatar name={item.name} size={AVATAR_SIZE} style={styles.avatar} />
           <Button
-            label={joined ? 'Joined' : 'Join'}
+            label={following ? 'Following' : 'Follow'}
             size="sm"
-            variant={joined ? 'outline' : 'primary'}
-            onPress={onJoin}
+            variant={following ? 'outline' : 'primary'}
+            onPress={onFollow}
           />
         </View>
         <Text style={typography.h3} numberOfLines={1}>
@@ -119,74 +101,51 @@ function CommunityCard({
 
 export default function SeeAllCommunitiesScreen() {
   const router = useRouter();
-  const [communities, setCommunities] = useState<CommunityItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-  const [offset, setOffset] = useState(0);
+  const { profile } = useAuth();
+  const { isFollowing, toggleFollow } = useCommunityFollows();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CommunityFilter>('nearby');
-  // TODO: Replace with real membership state from API
-  const [joinedIds, setJoinedIds] = useState<Set<string>>(new Set());
+  const city = profile?.city;
 
-  // Initial load
-  useState(() => {
-    (async () => {
-      try {
-        const batch = await fetchCommunities({ limit: PAGE_SIZE, offset: 0 });
-        setCommunities(batch);
-        setOffset(batch.length);
-        if (batch.length < PAGE_SIZE) setHasMore(false);
-      } finally {
-        setLoading(false);
-      }
-    })();
+  const {
+    data,
+    isLoading: loading,
+    isError,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage: loadingMore,
+    fetchNextPage,
+  } = useInfiniteQuery({
+    queryKey: ['discover-communities', filter, city],
+    queryFn: ({ pageParam }) =>
+      fetchCommunities({ filter, city, offset: pageParam, limit: PAGE_SIZE }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) =>
+      last.length < PAGE_SIZE ? undefined : pages.length * PAGE_SIZE,
   });
-
-  const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore) return;
-    setLoadingMore(true);
-    try {
-      const batch = await fetchCommunities({ limit: PAGE_SIZE, offset });
-      setCommunities((prev) => [...prev, ...batch]);
-      setOffset((prev) => prev + batch.length);
-      if (batch.length < PAGE_SIZE) setHasMore(false);
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [offset, loadingMore, hasMore]);
-
-  const toggleJoin = (communityId: string) => {
-    // TODO: Call API POST/DELETE /api/communities/:id/join
-    setJoinedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(communityId)) next.delete(communityId);
-      else next.add(communityId);
-      return next;
-    });
+  const loadMore = () => {
+    if (hasNextPage && !loadingMore) fetchNextPage();
   };
 
-  // TODO: Move search + filter (For You / Nearby / New) server-side
+  // TODO: search server-side
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = communities.filter(
+    return (data?.pages.flat() ?? []).filter(
       (c) =>
         !q ||
         c.name.toLowerCase().includes(q) ||
         (c.city ?? '').toLowerCase().includes(q)
     );
-    if (filter === 'popular') {
-      return [...list].sort((a, b) => b.member_count - a.member_count);
-    }
-    return list;
-  }, [communities, query, filter]);
+  }, [data, query]);
 
-  const renderCommunity = ({ item }: { item: CommunityItem }) => (
+  const needsCity = filter === 'nearby' && !city?.trim();
+
+  const renderCommunity = ({ item }: { item: CommunitySummary }) => (
     <CommunityCard
       item={item}
-      joined={joinedIds.has(item.id)}
+      following={isFollowing(item.id)}
       onPress={() => router.push(`/community/${item.id}`)}
-      onJoin={() => toggleJoin(item.id)}
+      onFollow={() => toggleFollow(item.id)}
     />
   );
 
@@ -198,14 +157,17 @@ export default function SeeAllCommunitiesScreen() {
         </View>
       );
     }
-    if (!hasMore && visible.length > 0) {
+    if (!hasNextPage && visible.length > 0) {
       return <Text style={styles.endText}>You've reached the end</Text>;
     }
     return null;
   };
 
   const header = (
-    <Header title="Communities Near You" showBack>
+    <Header
+      title={filter === 'nearby' ? 'Communities Near You' : 'Communities'}
+      showBack
+    >
       <SearchBar
         placeholder="Search communities"
         value={query}
@@ -245,11 +207,32 @@ export default function SeeAllCommunitiesScreen() {
         />
       ) : (
         <View style={styles.centered}>
-          <EmptyState
-            icon="people-outline"
-            title="No communities found nearby"
-            message="Update your location in settings to discover local communities"
-          />
+          {isError ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="Couldn't load communities"
+              actionLabel="Retry"
+              onAction={() => refetch()}
+            />
+          ) : needsCity ? (
+            <EmptyState
+              icon="location-outline"
+              title="Where are you?"
+              message="Add your city to your profile to see local communities."
+              actionLabel="Set your city"
+              onAction={() => router.push('/settings/profile')}
+            />
+          ) : (
+            <EmptyState
+              icon="people-outline"
+              title="No communities found"
+              message={
+                filter === 'nearby'
+                  ? `Nothing in ${city} yet. Try Popular or New.`
+                  : 'Check back later, or start your own.'
+              }
+            />
+          )}
         </View>
       )}
     </View>

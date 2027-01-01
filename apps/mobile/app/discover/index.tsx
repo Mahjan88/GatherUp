@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -8,8 +9,9 @@ import {
   Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 import Header from '../../components/Header';
-import EventCard, { EventCardData } from '../../components/EventCard';
+import EventCard from '../../components/EventCard';
 import {
   SearchBar,
   ChipRow,
@@ -20,6 +22,10 @@ import {
   Ionicons,
   IconName,
 } from '../../components/ui';
+import { api } from '../../lib/api';
+import { fetchCommunities, type CommunitySummary } from '../../lib/communities';
+import { timeWindow, toEventCard } from '../../lib/events';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   colors,
   radius,
@@ -51,26 +57,10 @@ const CATEGORIES: { value: CategoryFilter; label: string; icon?: IconName }[] =
     { value: 'other', label: 'Other', icon: 'ellipsis-horizontal' },
   ];
 
-interface NearbyCommunity {
-  id: string;
-  name: string;
-  city: string | null;
-  category: string;
-  member_count: number;
-  cover_image_url: string | null;
-}
-
-// TODO: Replace with real data from API (feed + nearby endpoints)
-const FOR_YOU_EVENTS: EventCardData[] = [];
-const WEEKEND_EVENTS: EventCardData[] = [];
-const INVITED_EVENTS: EventCardData[] = [];
-const MY_UPCOMING_EVENTS: EventCardData[] = [];
-const NEARBY_COMMUNITIES: NearbyCommunity[] = [];
-
 const formatMembers = (n: number) =>
   n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K` : `${n}`;
 
-function CommunityTile({ community }: { community: NearbyCommunity }) {
+function CommunityTile({ community }: { community: CommunitySummary }) {
   const router = useRouter();
   return (
     <TouchableOpacity
@@ -106,18 +96,59 @@ export default function ExploreScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('all');
 
-  // TODO: filter by searchQuery / activeCategory once wired to the API
-  const forYou =
-    FOR_YOU_EVENTS.length > 0 ? FOR_YOU_EVENTS : MY_UPCOMING_EVENTS;
-  const weekend = WEEKEND_EVENTS.slice(0, 8);
-  const communities = NEARBY_COMMUNITIES.slice(0, 5);
+  const { session, profile } = useAuth();
+  const userId = session?.user.id;
+  const category = activeCategory === 'all' ? undefined : activeCategory;
+  const city = profile?.city;
+
+  const forYouQuery = useQuery({
+    queryKey: ['discover-events', 'explore-for-you', userId, category],
+    queryFn: () =>
+      session
+        ? api.events.getRecommended({ category, limit: 10 })
+        : api.events.list({
+            ...timeWindow('all'),
+            visibility: 'public',
+            status: 'published',
+            order: 'asc',
+            category,
+            limit: 10,
+          }),
+  });
+  const weekendQuery = useQuery({
+    queryKey: ['discover-events', 'explore-weekend', category],
+    queryFn: () =>
+      api.events.list({
+        ...timeWindow('weekend'),
+        visibility: 'public',
+        status: 'published',
+        order: 'asc',
+        category,
+        limit: 8,
+      }),
+  });
+  const communitiesQuery = useQuery({
+    queryKey: ['discover-communities', 'explore', city],
+    queryFn: () => fetchCommunities({ filter: 'nearby', city, limit: 5 }),
+  });
+
+  // TODO: search server-side; this only narrows what's already on screen
+  const q = searchQuery.trim().toLowerCase();
+  const matches = (text: string) => !q || text.toLowerCase().includes(q);
+  const forYou = (forYouQuery.data?.data ?? []).filter((e) => matches(e.title));
+  const weekend = (weekendQuery.data?.data ?? []).filter((e) =>
+    matches(e.title)
+  );
+  const communities = (communitiesQuery.data ?? []).filter((c) =>
+    matches(c.name)
+  );
 
   return (
     <View style={styles.container}>
-      <Header>
+      <Header title="Explore" showBack>
         <View style={styles.searchWrap}>
           <SearchBar
-            placeholder="Search events, communities, or people"
+            placeholder="Search events or communities"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
@@ -136,38 +167,25 @@ export default function ExploreScreen() {
           style={styles.chips}
         />
 
-        {/* INVITES */}
-        {INVITED_EVENTS.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader
-              title="Invites"
-              actionLabel="Past events"
-              onAction={() => router.push('/event/past')}
-            />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.rail}
-            >
-              {INVITED_EVENTS.map((event) => (
-                <EventCard key={event.id} event={event} variant="compact" />
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
         {/* FOR YOU */}
         <View style={styles.section}>
           <SectionHeader
             title="For You"
-            onAction={() => router.push('/discover/events')}
+            onAction={() => router.push('/discover/events?filter=for-you')}
           />
           {forYou.length > 0 ? (
             <View style={styles.featureList}>
               {forYou.map((event) => (
-                <EventCard key={event.id} event={event} variant="feature" />
+                <EventCard
+                  key={event.id}
+                  event={toEventCard(event)}
+                  variant="feature"
+                  goingCount={event.goingCount}
+                />
               ))}
             </View>
+          ) : forYouQuery.isLoading ? (
+            <ActivityIndicator color={colors.primary} />
           ) : (
             <EmptyState
               icon="compass-outline"
@@ -192,7 +210,12 @@ export default function ExploreScreen() {
               contentContainerStyle={styles.rail}
             >
               {weekend.map((event) => (
-                <EventCard key={event.id} event={event} variant="compact" />
+                <EventCard
+                  key={event.id}
+                  event={toEventCard(event)}
+                  variant="compact"
+                  goingCount={event.goingCount}
+                />
               ))}
             </ScrollView>
           ) : (
@@ -203,7 +226,7 @@ export default function ExploreScreen() {
                 color={colors.textMuted}
               />
               <Text style={[typography.bodySecondary, { flex: 1 }]}>
-                No events nearby this weekend yet.
+                No events this weekend yet.
               </Text>
               <Button
                 label="Host one"

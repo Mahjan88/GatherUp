@@ -101,8 +101,22 @@ export const getEventsQuerySchema = z.object({
   startDate: z.string().datetime().optional(),
   endDate: z.string().datetime().optional(),
   category: z.enum(['networking', 'party', 'workshop', 'conference', 'social', 'sports', 'other']).optional(),
+  /** Only events within radiusMiles of this point; send all three together */
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+  radiusMiles: z.coerce.number().positive().max(500).optional(),
+  /** By start time */
+  order: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
+});
+
+export const getRecommendedQuerySchema = getEventsQuerySchema.pick({
+  startDate: true,
+  endDate: true,
+  category: true,
+  page: true,
+  limit: true,
 });
 
 export const inviteSchema = z.object({
@@ -124,3 +138,4 @@ export type CreateEventWithGuestsInput = z.infer<
 >;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 export type GetEventsQuery = z.infer<typeof getEventsQuerySchema>;
+export type GetRecommendedQuery = z.infer<typeof getRecommendedQuerySchema>;

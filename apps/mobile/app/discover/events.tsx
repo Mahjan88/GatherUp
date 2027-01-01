@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -6,22 +6,18 @@ import {
   FlatList,
   ActivityIndicator,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import type { EventSummary } from '@gatherup/api-client';
 import Header from '../../components/Header';
-import EventCard, { EventCardData } from '../../components/EventCard';
+import EventCard from '../../components/EventCard';
 import { ChipRow, EmptyState, SearchBar } from '../../components/ui';
+import { api } from '../../lib/api';
+import { timeWindow, toEventCard, type TimeFilter } from '../../lib/events';
+import { getUserLocation } from '../../lib/location';
+import { useAuth } from '../../contexts/AuthContext';
 import { colors, spacing, typography, GUTTER } from '../../theme';
-
-interface EventItem {
-  id: string;
-  title: string;
-  start_time: string;
-  location: string | null;
-  cover_image_url: string | null;
-  category: string;
-  member_count: number;
-}
-
-type TimeFilter = 'all' | 'today' | 'week' | 'weekend' | 'month';
 
 const TIME_FILTERS: { value: TimeFilter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -31,151 +27,182 @@ const TIME_FILTERS: { value: TimeFilter; label: string }[] = [
   { value: 'month', label: 'This Month' },
 ];
 
-const PAGE_SIZE = 5;
+/** Set by the shortcuts on Home; without it every public event is listed */
+type EventsFilter = 'for-you' | 'near' | 'communities';
 
-// TODO: Replace with real API call
-const ALL_EVENTS: EventItem[] = [];
+const TITLES: Record<EventsFilter, string> = {
+  'for-you': 'For You',
+  near: 'Near You',
+  communities: 'From My Communities',
+};
 
-// TODO: Replace with real API call
-// GET /api/events?visibility=public&limit=5&offset=0
-async function fetchEvents(params: {
-  limit: number;
-  offset: number;
-}): Promise<EventItem[]> {
-  // Simulate network delay
-  await new Promise((r) => setTimeout(r, 600));
-  return ALL_EVENTS.slice(params.offset, params.offset + params.limit);
-}
+const RADIUS_OPTIONS = ['5', '10', '25', '50', '100'].map((miles) => ({
+  value: miles,
+  label: `${miles} mi`,
+}));
+const DEFAULT_RADIUS = '25';
+const RADIUS_KEY = 'discover-radius-miles';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Client-side time window filter until the API supports it. */
-function matchesTime(date: Date, filter: TimeFilter): boolean {
-  if (filter === 'all') return true;
-  const now = new Date();
-  const startOfToday = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate()
-  );
-  const t = date.getTime();
-  if (filter === 'today') {
-    return t >= startOfToday.getTime() && t < startOfToday.getTime() + DAY_MS;
-  }
-  if (filter === 'week') {
-    return (
-      t >= startOfToday.getTime() && t < startOfToday.getTime() + 7 * DAY_MS
-    );
-  }
-  if (filter === 'weekend') {
-    const daysToSat = (6 - now.getDay() + 7) % 7;
-    const sat = startOfToday.getTime() + daysToSat * DAY_MS;
-    return t >= sat && t < sat + 2 * DAY_MS;
-  }
-  return (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth()
-  );
-}
+const PAGE_SIZE = 10;
 
 const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-const toCardData = (item: EventItem): EventCardData => ({
-  id: item.id,
-  title: item.title,
-  image: item.cover_image_url ?? '',
-  date: new Date(item.start_time),
-  location: item.location ?? '',
-  hostName: '',
-  rsvpStatus: 'none',
-});
+/** The distance picked last time, kept on the device */
+function useSavedRadius() {
+  const [radius, setRadius] = useState<string | null>(null);
+
+  useEffect(() => {
+    AsyncStorage.getItem(RADIUS_KEY)
+      .catch(() => null)
+      .then((saved) =>
+        setRadius(
+          RADIUS_OPTIONS.some((o) => o.value === saved) ? saved : DEFAULT_RADIUS
+        )
+      );
+  }, []);
+
+  const save = (miles: string) => {
+    setRadius(miles);
+    AsyncStorage.setItem(RADIUS_KEY, miles).catch(() => {});
+  };
+  return [radius, save] as const;
+}
 
 export default function SeeAllEventsScreen() {
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-  const [offset, setOffset] = useState(0);
+  const router = useRouter();
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const filter: EventsFilter | undefined =
+    params.filter && params.filter in TITLES
+      ? (params.filter as EventsFilter)
+      : undefined;
+  const isNear = filter === 'near';
+
+  const { session, profile } = useAuth();
+  const userId = session?.user.id;
   const [query, setQuery] = useState('');
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
+  const [radiusMiles, setRadiusMiles] = useSavedRadius();
 
-  // Initial load
-  useState(() => {
-    (async () => {
-      try {
-        const batch = await fetchEvents({ limit: PAGE_SIZE, offset: 0 });
-        setEvents(batch);
-        setOffset(batch.length);
-        if (batch.length < PAGE_SIZE) setHasMore(false);
-      } finally {
-        setLoading(false);
-      }
-    })();
+  const location = useQuery({
+    queryKey: ['user-location', profile?.city, profile?.state],
+    queryFn: () => getUserLocation(profile?.city, profile?.state),
+    enabled: isNear,
   });
+  const here = location.data;
 
-  const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore) return;
-    setLoadingMore(true);
-    try {
-      const batch = await fetchEvents({ limit: PAGE_SIZE, offset });
-      setEvents((prev) => [...prev, ...batch]);
-      setOffset((prev) => prev + batch.length);
-      if (batch.length < PAGE_SIZE) setHasMore(false);
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [offset, loadingMore, hasMore]);
+  const eventsQuery = useInfiniteQuery({
+    queryKey: [
+      'discover-events',
+      filter,
+      userId,
+      timeFilter,
+      isNear && [here?.lat, here?.lng, radiusMiles],
+    ],
+    queryFn: ({ pageParam }) => {
+      const page = {
+        ...timeWindow(timeFilter),
+        page: pageParam,
+        limit: PAGE_SIZE,
+      };
+      if (filter === 'communities') return api.events.getFromCommunities();
+      // Guests have no history to personalize from, so they get everything
+      if (filter === 'for-you' && session) {
+        return api.events.getRecommended(page);
+      }
+      return api.events.list({
+        ...page,
+        visibility: 'public',
+        status: 'published',
+        order: 'asc',
+        ...(isNear && {
+          lat: here!.lat,
+          lng: here!.lng,
+          radiusMiles: Number(radiusMiles),
+        }),
+      });
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last, pages) =>
+      // The communities list comes in one piece
+      filter === 'communities' || last.data.length < PAGE_SIZE
+        ? undefined
+        : pages.length + 1,
+    enabled: !isNear || (!!here && !!radiusMiles),
+  });
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = eventsQuery;
 
-  // TODO: Move search + time filtering server-side
+  const loading =
+    eventsQuery.isLoading || (isNear && (location.isLoading || !radiusMiles));
+  const needsLocation = isNear && !location.isLoading && !here;
+
+  const loadMore = () => {
+    if (hasNextPage && !isFetchingNextPage) fetchNextPage();
+  };
+
+  // TODO: search server-side
   const visibleEvents = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return events.filter(
+    return (eventsQuery.data?.pages.flatMap((p) => p.data) ?? []).filter(
       (e) =>
-        matchesTime(new Date(e.start_time), timeFilter) &&
-        (!q ||
-          e.title.toLowerCase().includes(q) ||
-          (e.location ?? '').toLowerCase().includes(q))
+        !q ||
+        e.title.toLowerCase().includes(q) ||
+        (e.location ?? '').toLowerCase().includes(q)
     );
-  }, [events, query, timeFilter]);
+  }, [eventsQuery.data, query]);
 
-  const renderEvent = ({ item }: { item: EventItem }) => (
+  const renderEvent = ({ item }: { item: EventSummary }) => (
     <EventCard
-      event={toCardData(item)}
+      event={toEventCard(item)}
       variant="feature"
       category={
         item.category !== 'other' ? capitalize(item.category) : undefined
       }
-      goingCount={item.member_count}
+      goingCount={item.goingCount}
     />
   );
 
   const renderFooter = () => {
-    if (loadingMore) {
+    if (isFetchingNextPage) {
       return (
         <View style={styles.footerLoader}>
           <ActivityIndicator color={colors.primary} />
         </View>
       );
     }
-    if (!hasMore && visibleEvents.length > 0) {
+    if (!hasNextPage && visibleEvents.length > 0) {
       return <Text style={styles.endText}>You've reached the end</Text>;
     }
     return null;
   };
 
   const header = (
-    <Header title="Events Near You" showBack>
+    <Header title={filter ? TITLES[filter] : 'Explore Events'} showBack>
       <SearchBar
         placeholder="Search events"
         value={query}
         onChangeText={setQuery}
         style={styles.search}
       />
-      <ChipRow
-        options={TIME_FILTERS}
-        value={timeFilter}
-        onChange={setTimeFilter}
-      />
+      {filter !== 'communities' && (
+        <ChipRow
+          options={TIME_FILTERS}
+          value={timeFilter}
+          onChange={setTimeFilter}
+        />
+      )}
+      {isNear && radiusMiles && (
+        <View style={styles.radiusRow}>
+          <Text style={[typography.caption, styles.radiusLabel]}>Within</Text>
+          <View style={{ flex: 1 }}>
+            <ChipRow
+              options={RADIUS_OPTIONS}
+              value={radiusMiles}
+              onChange={setRadiusMiles}
+              style={styles.radiusChips}
+            />
+          </View>
+        </View>
+      )}
     </Header>
   );
 
@@ -208,11 +235,32 @@ export default function SeeAllEventsScreen() {
         />
       ) : (
         <View style={styles.centered}>
-          <EmptyState
-            icon="calendar-outline"
-            title="No events found"
-            message="Try a different time range or check back later"
-          />
+          {eventsQuery.isError ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="Couldn't load events"
+              actionLabel="Retry"
+              onAction={() => eventsQuery.refetch()}
+            />
+          ) : needsLocation ? (
+            <EmptyState
+              icon="location-outline"
+              title="Where are you?"
+              message="Add your city to your profile, or allow location access, to see events near you."
+              actionLabel="Set your city"
+              onAction={() => router.push('/settings/profile')}
+            />
+          ) : (
+            <EmptyState
+              icon="calendar-outline"
+              title="No events found"
+              message={
+                isNear
+                  ? 'Try a larger distance or a different time range'
+                  : 'Try a different time range or check back later'
+              }
+            />
+          )}
         </View>
       )}
     </View>
@@ -227,6 +275,13 @@ const styles = StyleSheet.create({
   search: {
     marginHorizontal: GUTTER,
   },
+  radiusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: GUTTER,
+  },
+  radiusLabel: { marginRight: spacing.sm },
+  radiusChips: { paddingLeft: 0 },
   centered: {
     flex: 1,
     justifyContent: 'center',

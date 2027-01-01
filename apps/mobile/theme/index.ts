@@ -11,6 +11,9 @@ export const colors = {
   primaryDark: '#0FA697',
   primarySoft: '#E7F8F6',
   primaryOn: '#FFFFFF',
+  /** Darker teal and its panel tint, used by Home and the tab bar */
+  brand: '#0B8478',
+  brandSoft: '#E3F4F1',
 
   // Surfaces
   background: '#FFFFFF',
@@ -33,6 +36,7 @@ export const colors = {
 
   // Status
   success: '#22C55E',
+  successText: '#15803D',
   successSoft: '#E8F8EE',
   warning: '#F59E0B',
   warningSoft: '#FEF3E2',
@@ -41,6 +45,9 @@ export const colors = {
   info: '#3B82F6',
   infoSoft: '#EAF2FE',
   accentOrange: '#F97362',
+  peachSoft: '#FEF0DF',
+  lavender: '#5B4BB7',
+  lavenderSoft: '#EAE5FA',
 } as const;
 
 export const spacing = {

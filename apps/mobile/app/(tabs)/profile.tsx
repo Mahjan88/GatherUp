@@ -134,7 +134,7 @@ export default function ProfileScreen() {
       title="No events attended yet"
       message="Time to get out there and have some fun! Check out events happening near you."
       actionLabel="Explore Events"
-      onAction={() => router.push('/(tabs)/explore')}
+      onAction={() => router.push('/discover')}
     />
   );
 

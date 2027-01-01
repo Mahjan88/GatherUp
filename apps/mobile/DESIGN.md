@@ -38,8 +38,10 @@ Light, photo-forward UI with one teal accent. Replaces the old dark navy theme
 
 ## Screen patterns (reference mockups)
 
-1. **Splash / Welcome** — full-screen hiking photo with dark gradient bottom, centered teal mountain mark + white "gatherup" wordmark, tagline "Find your people. / Plan the moment.", page dots, teal "Get Started" button, white-outline "Sign In" button.
-2. **Explore** — brand bar (logo, location pill "San Jose, CA", bell). SearchBar "Search events, communities, or people". Category ChipRow (All, Hiking, Food & Drink, Sports, …). "For You" section with feature EventCards. "This Weekend" horizontal rail of compact cards. FAB to create.
+1. **Splash / Welcome** — full-screen hiking photo with dark gradient bottom, centered pin logo + white "GatherUp" wordmark, tagline "Find your people. / Plan the moment.", page dots, teal "Get Started" button, white-outline "Sign In" button.
+2. **Home** (first tab) — header: pin logo (`assets/logo-pin.png`) + "GatherUp", chat and bell icons, avatar; then "Hi Mahsa 👋" and a one-line subtitle. "Invited & Upcoming" and "From My Communities" are teal-tinted panels (icon, title, subtitle, "See All") holding white rows: photo, title, date and place lines. Invitations come first with an "Invited" pill and ✕ / "✓ RSVP"; confirmed plans have a "Going" pill and "…". Community events add the community name, a heart, a price pill and RSVP. "Discover More Events" has three tinted cards (teal For You, peach Near You, lavender Communities Near You), each with a round arrow. No FAB. Uses the `brand*`, `peachSoft` and `lavender*` colors.
+   **Tab bar** — Home, Events, Communities, Saved, Profile.
+   **Explore** (opened from Home) — back + centered title. SearchBar "Search events, communities, or people". Category ChipRow (All, Hiking, Food & Drink, Sports, …). "For You" section with feature EventCards. "This Weekend" horizontal rail of compact cards. FAB to create.
 3. **Event Details** — hero photo (~260px) with glass back/share/bookmark. Teal date line, 22 bold title, host row (avatar, "Hosted by Sarah Kim", community name, outline "Follow"). Meta rows with icon: location (+ teal "Get Directions"), date/time, category · tags. AvatarStack "12 going · 50 spots left". UnderlineTabs About / Chat / Photos / Attendees. Sticky bottom "Join Event".
 4. **Event Chat** — header: back, event thumb avatar, title + "12 members", info icon. Pinned message banner (teal pin icon, "Pinned Message", 1-line preview) on light teal. Incoming: avatar, name bold + time grey, grey bubble (`surfaceAlt`, radius 16), reactions row (❤ 4 pill). Outgoing: teal bubble white text right aligned. Composer: + button, rounded input "Message…", emoji, mic.
 5. **Communities** — title + search icon. ChipRow For You / Nearby / Popular / New. Cards: banner image, overlapping round avatar, name bold, "24.8K members", small teal "Join", 2-line description.
@@ -49,7 +51,7 @@ Light, photo-forward UI with one teal accent. Replaces the old dark navy theme
 9. **Notifications** — title + search. ChipRow All / Events / Messages / Social. Rows: avatar (or colored icon circle: green check for RSVP, orange bell for reminder), rich text with bold names, grey time, optional event thumbnail right, teal unread dot.
 10. **Event Photos** — back + title + search. ChipRow All / Photos / Videos. 2-col grid, radius 12, gap 6. Floating teal pill "+ Add Photos".
 11. **Event Series** — header icon tile (teal soft square w/ icon), title bold, description; host row + outline "Follow"; meta "856 followers · Weekly on Wed". "Upcoming Events" list with thumbnail, date line, title, "32 going", chevron. Bottom "Subscribe to Series".
-12. **Messages (Chats tab)** — title + bell. SearchBar "Search messages". Rows: 48 avatar, name bold, last message grey 1-line, time right. Compose FAB (pencil `create-outline`).
+12. **Messages** (opened from the chat icon on Home) — back + title + bell. SearchBar "Search messages". Rows: 48 avatar, name bold, last message grey 1-line, time right. Compose FAB (pencil `create-outline`).
 
 ## Screens not in the mockups — extrapolate
 

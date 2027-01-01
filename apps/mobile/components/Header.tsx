@@ -1,7 +1,7 @@
 import { ReactNode } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, Image, StyleSheet, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { ScreenHeader, IconButton, IconName } from './ui';
 import { colors, radius, GUTTER } from '../theme';
 import { useAuth } from '../contexts/AuthContext';
@@ -30,7 +30,10 @@ interface HeaderProps {
   showHamburger?: boolean;
 }
 
-/** Teal mountain mark + "gatherup" wordmark. */
+/** Width ÷ height of assets/logo-pin.png. */
+const LOGO_RATIO = 334 / 288;
+
+/** Pin logo + "GatherUp" wordmark. */
 export function BrandMark({
   size = 26,
   light,
@@ -41,22 +44,23 @@ export function BrandMark({
   /** Icon above the wordmark (splash / welcome). */
   stacked?: boolean;
 }) {
+  const logoHeight = size * (stacked ? 1.2 : 1.15);
   return (
     <View style={stacked ? styles.brandStacked : styles.brand}>
-      <MaterialCommunityIcons
-        name="image-filter-hdr"
-        size={stacked ? size * 1.3 : size}
-        color={colors.primary}
+      <Image
+        source={require('../assets/logo-pin.png')}
+        style={{ width: logoHeight * LOGO_RATIO, height: logoHeight }}
+        resizeMode="contain"
       />
       <Text
         style={[
           styles.wordmark,
           { fontSize: size * 0.78 },
-          stacked && { marginTop: -size * 0.15, letterSpacing: -1 },
+          stacked && { marginTop: size * 0.1, letterSpacing: -1 },
           light && { color: colors.textOnImage },
         ]}
       >
-        gatherup
+        GatherUp
       </Text>
     </View>
   );
@@ -79,7 +83,8 @@ export default function Header({
   const router = useRouter();
   const { profile } = useAuth();
   const place =
-    location ?? (profilePlace(profile?.city, profile?.state) || 'Set your city');
+    location ??
+    (profilePlace(profile?.city, profile?.state) || 'Set your city');
 
   const bell = showNotificationBell ? (
     <IconButton

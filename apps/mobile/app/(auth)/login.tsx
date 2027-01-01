@@ -33,12 +33,12 @@ export default function LoginScreen() {
       return;
     }
     // TODO: Add actual login logic (use setLoading while the request runs)
-    router.replace('/(tabs)/explore');
+    router.replace('/(tabs)/home');
   };
 
   const handleSocialLogin = (provider: string) => {
     // TODO: Implement social login
-    router.replace('/(tabs)/explore');
+    router.replace('/(tabs)/home');
   };
 
   return (
