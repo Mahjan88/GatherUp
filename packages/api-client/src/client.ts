@@ -12,10 +12,12 @@ export class ApiClient {
     this.getToken = config.getToken;
   }
 
-  private async headers(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
+  // Content-Type only goes with a body: Fastify rejects an empty body sent
+  // as application/json (e.g. a POST that only acts on an id)
+  private async headers(hasBody = false): Promise<Record<string, string>> {
+    const headers: Record<string, string> = hasBody
+      ? { 'Content-Type': 'application/json' }
+      : {};
 
     const token = await this.getToken();
     if (token) {
@@ -51,7 +53,7 @@ export class ApiClient {
   async post<T>(path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: 'POST',
-      headers: await this.headers(),
+      headers: await this.headers(!!body),
       body: body ? JSON.stringify(body) : undefined,
     });
 
@@ -67,7 +69,7 @@ export class ApiClient {
   async put<T>(path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: 'PUT',
-      headers: await this.headers(),
+      headers: await this.headers(!!body),
       body: body ? JSON.stringify(body) : undefined,
     });
 
@@ -82,7 +84,7 @@ export class ApiClient {
   async patch<T>(path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: 'PATCH',
-      headers: await this.headers(),
+      headers: await this.headers(!!body),
       body: body ? JSON.stringify(body) : undefined,
     });
 

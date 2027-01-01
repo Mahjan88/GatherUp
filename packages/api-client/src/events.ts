@@ -1,5 +1,14 @@
 import type { ApiClient } from './client.js';
 
+/** The saved row plus how many guests were invited */
+export interface CreatedEvent {
+  id: string;
+  title: string;
+  invitedCount: number;
+  phoneInviteCount: number;
+  [key: string]: unknown;
+}
+
 export class EventsApi {
   constructor(private client: ApiClient) {}
 
@@ -25,8 +34,12 @@ export class EventsApi {
     return this.client.get(`/api/events/${id}`);
   }
 
+  /**
+   * Besides the event's own fields, accepts coHostIds and invitedUserIds
+   * (GatherUp user ids) and phoneInvites (E.164 numbers, e.g. +12065550123).
+   */
   create(data: Record<string, unknown>) {
-    return this.client.post('/api/events', data);
+    return this.client.post<{ data: CreatedEvent }>('/api/events', data);
   }
 
   update(id: string, data: Record<string, unknown>) {

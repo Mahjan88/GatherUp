@@ -1,6 +1,7 @@
 import { eq, and, or, desc, lt } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { eventMessage } from '../../db/schema/event-messages.js';
+import { getEventAccess, httpError } from '../../lib/event-access.js';
 import { privateMessage } from '../../db/schema/private-messages.js';
 import { users } from '../../db/schema/users.js';
 import type { SendEventMessageInput, SendPrivateMessageInput } from './messaging.schema.js';
@@ -11,6 +12,17 @@ export class MessagingService {
   // --- Event Messages ---
 
   async sendEventMessage(eventId: string, senderId: string, input: SendEventMessageInput) {
+    const access = await getEventAccess(this.app, eventId, senderId);
+    if (!access.isInvitee) {
+      throw httpError(403, 'Only people invited to this event can chat');
+    }
+    if (!access.chat.enabled) {
+      throw httpError(403, 'Chat is turned off for this event');
+    }
+    if (access.chat.audience === 'hosts' && !access.isHost) {
+      throw httpError(403, 'Only hosts can post in this chat');
+    }
+
     const [message] = await this.app.db
       .insert(eventMessage)
       .values({
@@ -24,7 +36,17 @@ export class MessagingService {
     return message;
   }
 
-  async getEventMessages(eventId: string, limit = 50, before?: string) {
+  async getEventMessages(
+    eventId: string,
+    userId: string,
+    limit = 50,
+    before?: string
+  ) {
+    const access = await getEventAccess(this.app, eventId, userId);
+    if (!access.isInvitee) {
+      throw httpError(403, 'Only people invited to this event can see the chat');
+    }
+
     const conditions = [eq(eventMessage.eventId, eventId)];
 
     if (before) {

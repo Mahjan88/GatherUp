@@ -1,9 +1,10 @@
 export type EventPrivacy = 'public' | 'private' | 'invite-only';
 export type GuestListVisibility = 'everyone' | 'attendees' | 'hidden';
 export type RsvpOption = 'three-way' | 'two-way';
-export type ChatPermission = 'hosts' | 'attendees';
-export type MediaPermission = 'hosts' | 'attendees' | 'everyone';
-export type UploadPermission = 'attendees' | 'hosts';
+/** 'invitees' = hosts plus anyone invited to or joined in the event */
+export type ChatPermission = 'hosts' | 'invitees';
+/** Who can share photos & videos; same meaning as ChatPermission */
+export type MediaPermission = 'hosts' | 'invitees';
 export type FeedbackVisibility = 'public' | 'attendees_only' | 'host_only';
 export type EventCategory = 'networking' | 'party' | 'workshop' | 'conference' | 'social' | 'sports' | 'other';
 export type TicketType = 'free' | 'paid';
@@ -13,6 +14,23 @@ export interface Person {
   id: string;
   name: string;
   avatar?: string;
+}
+
+/** Someone invited by phone who may not have an account yet */
+export interface PhoneInvite {
+  id: string;
+  /** Digits with an optional leading +, e.g. +12065550123 */
+  phone: string;
+  name?: string;
+}
+
+export type ReminderUnit = 'days' | 'hours';
+
+/** "Remind attendees {amount} {unit} before the event starts" */
+export interface Reminder {
+  id: string;
+  amount: number;
+  unit: ReminderUnit;
 }
 
 export interface AgendaItem {
@@ -52,6 +70,7 @@ export interface Event {
   // Guests & Privacy
   eventPrivacy: EventPrivacy;
   invitedPeople: Person[];
+  phoneInvites: PhoneInvite[];
   allowInviteOthers: boolean;
   guestListVisibility: GuestListVisibility;
   rsvpRequired: boolean;
@@ -62,12 +81,11 @@ export interface Event {
   // Chat & Sharing
   chatEnabled: boolean;
   whoCanChat: ChatPermission;
-  whoCanPostMedia: MediaPermission;
-  whoCanUpload: UploadPermission;
+  mediaEnabled: boolean;
+  whoCanShareMedia: MediaPermission;
   
   // Notifications & Reminders
-  reminder24h: boolean;
-  reminder1h: boolean;
+  reminders: Reminder[];
   
   // Advanced Settings
   category: EventCategory;

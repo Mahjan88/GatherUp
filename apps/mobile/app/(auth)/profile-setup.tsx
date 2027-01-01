@@ -34,6 +34,7 @@ export default function ProfileSetupScreen() {
   const [email, setEmail] = useState(initialEmail);
   const [confirmEmail, setConfirmEmail] = useState(initialEmail);
   const [city, setCity] = useState(profile?.city ?? '');
+  const [state, setState] = useState(profile?.state ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -49,6 +50,7 @@ export default function ProfileSetupScreen() {
       next.confirmEmail = "Emails don't match";
     }
     if (!city.trim()) next.city = 'Please enter your city';
+    if (!state.trim()) next.state = 'Enter your state';
     setErrors(next);
     if (Object.keys(next).length) return;
 
@@ -62,6 +64,7 @@ export default function ProfileSetupScreen() {
         last_name: rest.join(' ') || null,
         email: email.trim().toLowerCase(),
         city: city.trim(),
+        state: state.trim(),
       })
       .eq('id', session.user.id);
     setSaving(false);
@@ -144,15 +147,29 @@ export default function ProfileSetupScreen() {
             autoCorrect={false}
             error={errors.confirmEmail}
           />
-          <TextField
-            label="Preferred City"
-            icon="location-outline"
-            placeholder="e.g., San Francisco"
-            value={city}
-            onChangeText={setCity}
-            autoCapitalize="words"
-            error={errors.city}
-          />
+          <View style={styles.row}>
+            <TextField
+              label="City"
+              icon="location-outline"
+              placeholder="e.g., San Francisco"
+              value={city}
+              onChangeText={setCity}
+              autoCapitalize="words"
+              textContentType="addressCity"
+              error={errors.city}
+              containerStyle={styles.cityField}
+            />
+            <TextField
+              label="State"
+              placeholder="e.g., CA"
+              value={state}
+              onChangeText={setState}
+              autoCapitalize="characters"
+              textContentType="addressState"
+              error={errors.state}
+              containerStyle={styles.stateField}
+            />
+          </View>
         </ScrollView>
 
         <View style={styles.footer}>
@@ -181,6 +198,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: GUTTER,
     paddingTop: spacing.lg,
     paddingBottom: spacing.xxl,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  cityField: {
+    flex: 2,
+  },
+  stateField: {
+    flex: 1,
   },
   subtitle: {
     ...typography.bodySecondary,

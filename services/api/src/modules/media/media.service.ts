@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { FastifyInstance } from 'fastify';
 import { eventMedia } from '../../db/schema/event-media.js';
 import { users } from '../../db/schema/users.js';
+import { getEventAccess, httpError } from '../../lib/event-access.js';
 
 export class MediaService {
   constructor(private app: FastifyInstance) {}
@@ -18,6 +19,17 @@ export class MediaService {
     fileName: string,
     mimeType: string
   ) {
+    const access = await getEventAccess(this.app, eventId, uploaderId);
+    if (!access.isInvitee) {
+      throw httpError(403, 'Only people invited to this event can share photos');
+    }
+    if (!access.media.enabled) {
+      throw httpError(403, 'Photos & videos are turned off for this event');
+    }
+    if (access.media.audience === 'hosts' && !access.isHost) {
+      throw httpError(403, 'Only hosts can share photos & videos here');
+    }
+
     const supabase = this.getSupabaseAdmin();
 
     // Upload to Supabase Storage
@@ -48,7 +60,12 @@ export class MediaService {
     return record;
   }
 
-  async getEventMedia(eventId: string) {
+  async getEventMedia(eventId: string, userId: string) {
+    const access = await getEventAccess(this.app, eventId, userId);
+    if (!access.isInvitee) {
+      throw httpError(403, 'Only people invited to this event can see its photos');
+    }
+
     const media = await this.app.db
       .select({
         media: eventMedia,
@@ -71,8 +88,8 @@ export class MediaService {
       where: eq(eventMedia.id, mediaId),
     });
 
-    if (!record) throw new Error('Media not found');
-    if (record.uploaderId !== userId) throw new Error('Not authorized');
+    if (!record) throw Object.assign(new Error('Media not found'), { statusCode: 404 });
+    if (record.uploaderId !== userId) throw Object.assign(new Error('Not authorized'), { statusCode: 403 });
 
     // Delete from storage
     const supabase = this.getSupabaseAdmin();

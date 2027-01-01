@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,9 +7,27 @@ import {
   TouchableOpacity,
   Switch,
   ImageBackground,
+  Linking,
+  Alert,
+  Keyboard,
+  TextInput,
 } from 'react-native';
+import type { ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@gatherup/api-client';
+import { api } from '../../lib/api';
+import type {
+  ImportedTicketmasterEvent,
+  TicketmasterEvent,
+} from '@gatherup/types';
 import PeopleSelector from '../../components/PeopleSelector';
+import DateTimeField from '../../components/DateTimeField';
+import { useKeyboardHeight } from '../../lib/keyboard';
+import TicketmasterSearch, {
+  formatWhen,
+  ShowImage,
+} from '../../components/TicketmasterSearch';
 import {
   Button,
   Chip,
@@ -28,13 +46,71 @@ import {
   RsvpOption,
   ChatPermission,
   MediaPermission,
-  UploadPermission,
+  PhoneInvite,
+  Reminder,
+  ReminderUnit,
   FeedbackVisibility,
   EventCategory,
   TicketType,
 } from '../../types/event';
 
 type FormPage = 1 | 2 | 3;
+type CreateMode = 'manual' | 'ticketmaster';
+
+const CREATE_MODES: {
+  value: CreateMode;
+  title: string;
+  hint: string;
+  icon: IconName;
+}[] = [
+  {
+    value: 'manual',
+    title: 'Create manually',
+    hint: 'Start from a blank form',
+    icon: 'create-outline',
+  },
+  {
+    value: 'ticketmaster',
+    title: 'Import from Ticketmaster',
+    hint: 'Meet up at a concert, game or show',
+    icon: 'ticket-outline',
+  },
+];
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Only real GatherUp user ids (the contact lists may hold placeholders) */
+const userIds = (people: Person[]) =>
+  people.map((p) => p.id).filter((id) => UUID_RE.test(id));
+
+const isHttpUrl = (value: string) => /^https?:\/\/\S+$/i.test(value.trim());
+
+/** A picked date with the picked time of day (or midnight) */
+function combineDateTime(date: Date | null, time: Date | null) {
+  if (!date) return null;
+  const d = new Date(date);
+  d.setHours(time?.getHours() ?? 0, time?.getMinutes() ?? 0, 0, 0);
+  return d;
+}
+
+const VISIBILITY: Record<EventPrivacy, 'public' | 'private' | 'invite_only'> =
+  {
+    public: 'public',
+    private: 'private',
+    'invite-only': 'invite_only',
+  };
+
+const REMINDER_UNITS: { value: ReminderUnit; label: string }[] = [
+  { value: 'days', label: 'Days' },
+  { value: 'hours', label: 'Hours' },
+];
+
+function today() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
 
 /** Ionicons names stored on AgendaItem.icon */
 const AGENDA_ICONS: IconName[] = [
@@ -128,7 +204,7 @@ function RadioGroup<T extends string>({
   value,
   onChange,
 }: {
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; hint?: string }[];
   value: T;
   onChange: (v: T) => void;
 }) {
@@ -148,7 +224,10 @@ function RadioGroup<T extends string>({
             >
               {active && <View style={styles.radioCircleInner} />}
             </View>
-            <Text style={styles.radioText}>{o.label}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.radioText}>{o.label}</Text>
+              {o.hint && <Text style={styles.radioHint}>{o.hint}</Text>}
+            </View>
           </TouchableOpacity>
         );
       })}
@@ -240,10 +319,48 @@ function CheckRow({
 
 /* ------------------------------------------------------------------ */
 
+/** Height of the Done bar shown above the keyboard */
+const DONE_BAR_HEIGHT = 48;
+/** Space kept between the focused field and the Done bar */
+const FOCUS_GAP = 16;
+
 export default function CreateEventScreen() {
   const router = useRouter();
 
+  // Keyboard (iOS): the form shrinks to the space above the keyboard and a
+  // Done bar replaces the bottom button. The focused field is scrolled up so
+  // it isn't hidden; number pads have no Done key of their own.
+  const keyboardHeight = useKeyboardHeight();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollY = useRef(0);
+  useEffect(() => {
+    if (!keyboardHeight) return;
+    const input = TextInput.State.currentlyFocusedInput();
+    if (!input) return;
+    // Wait for the shrunken scroll view to lay out, then compare the field
+    // with the scroll view's bottom edge (both measured the same way, so the
+    // sheet's offset from the top of the screen doesn't matter)
+    const timer = setTimeout(() => {
+      const scroll = scrollRef.current;
+      if (!scroll) return;
+      scroll.measureInWindow((_sx, sy, _sw, sh) => {
+        input.measureInWindow((_x, y, _w, h) => {
+          const overlap = y + h - (sy + sh - FOCUS_GAP);
+          if (overlap > 0) {
+            scroll.scrollTo({ y: scrollY.current + overlap, animated: true });
+          }
+        });
+      });
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [keyboardHeight]);
+
   const [currentPage, setCurrentPage] = useState<FormPage>(1);
+  // Start screen picks manual vs. Ticketmaster before the 3-step form
+  const [started, setStarted] = useState(false);
+  const [mode, setMode] = useState<CreateMode>('manual');
+  const [source, setSource] = useState<TicketmasterEvent | null>(null);
+  const [externalEventId, setExternalEventId] = useState<string | null>(null);
 
   // A. Event Basics
   const [title, setTitle] = useState('');
@@ -253,11 +370,14 @@ export default function CreateEventScreen() {
   const [galleryForAttendeesOnly, setGalleryForAttendeesOnly] = useState(true);
 
   // B. When & Where
-  const [startDate, setStartDate] = useState('');
-  const [startTime, setStartTime] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [endTime, setEndTime] = useState('');
-  const [timezone, setTimezone] = useState('America/New_York');
+  const [startDate, setStartDate] = useState<Date | null>(null);
+  const [startTime, setStartTime] = useState<Date | null>(null);
+  const [endDate, setEndDate] = useState<Date | null>(null);
+  const [endTime, setEndTime] = useState<Date | null>(null);
+  // Dates and times are picked in the device's timezone
+  const [timezone, setTimezone] = useState(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  );
   const [location, setLocation] = useState('');
   const [address, setAddress] = useState('');
   const [cityRegion, setCityRegion] = useState('');
@@ -286,19 +406,21 @@ export default function CreateEventScreen() {
   const [rsvpRequired, setRsvpRequired] = useState(true);
   const [capacityLimit, setCapacityLimit] = useState('');
   const [rsvpOption, setRsvpOption] = useState<RsvpOption>('three-way');
-  const [rsvpDeadline, setRsvpDeadline] = useState('');
+  const [rsvpDeadline, setRsvpDeadline] = useState<Date | null>(null);
+  const [phoneInvites, setPhoneInvites] = useState<PhoneInvite[]>([]);
 
   // F. Chat & Sharing
   const [chatEnabled, setChatEnabled] = useState(true);
-  const [whoCanChat, setWhoCanChat] = useState<ChatPermission>('attendees');
-  const [whoCanPostMedia, setWhoCanPostMedia] =
-    useState<MediaPermission>('attendees');
-  const [whoCanUpload, setWhoCanUpload] =
-    useState<UploadPermission>('attendees');
+  const [mediaEnabled, setMediaEnabled] = useState(true);
+  const [whoCanChat, setWhoCanChat] = useState<ChatPermission>('invitees');
+  const [whoCanShareMedia, setWhoCanShareMedia] =
+    useState<MediaPermission>('invitees');
 
   // H. Notifications & Reminders
-  const [reminder24h, setReminder24h] = useState(true);
-  const [reminder1h, setReminder1h] = useState(true);
+  const [reminders, setReminders] = useState<Reminder[]>([
+    { id: 'default-day', amount: 1, unit: 'days' },
+    { id: 'default-hour', amount: 1, unit: 'hours' },
+  ]);
 
   // I. Advanced Settings
   const [category, setCategory] = useState<EventCategory>('social');
@@ -345,6 +467,31 @@ export default function CreateEventScreen() {
     setInvitedPeople(invitedPeople.filter((p) => p.id !== id));
   };
 
+  const addPhoneInvite = (phone: string) => {
+    setPhoneInvites([...phoneInvites, { id: phone, phone }]);
+  };
+
+  const removePhoneInvite = (id: string) => {
+    setPhoneInvites(phoneInvites.filter((p) => p.id !== id));
+  };
+
+  const updateReminder = (id: string, changes: Partial<Reminder>) => {
+    setReminders(
+      reminders.map((r) => (r.id === id ? { ...r, ...changes } : r))
+    );
+  };
+
+  const addReminder = () => {
+    setReminders([
+      ...reminders,
+      { id: Date.now().toString(), amount: 2, unit: 'hours' },
+    ]);
+  };
+
+  const removeReminder = (id: string) => {
+    setReminders(reminders.filter((r) => r.id !== id));
+  };
+
   const addAgendaItem = () => {
     if (!newAgendaTime || !newAgendaTitle) return;
     const newItem: AgendaItem = {
@@ -364,11 +511,201 @@ export default function CreateEventScreen() {
     setAgendaItems(agendaItems.filter((item) => item.id !== id));
   };
 
+  const applyTicketmasterEvent = ({
+    externalEventId,
+    event: e,
+  }: ImportedTicketmasterEvent) => {
+    setSource(e);
+    setExternalEventId(externalEventId);
+    setTitle(e.name);
+    setDescription(
+      e.info ?? `Who's coming to ${e.name}? Let's meet up and go together.`
+    );
+    setCategory(e.category);
+    setCoverImage(e.imageUrl);
+    if (e.localDate) {
+      const [y, m, d] = e.localDate.split('-').map(Number);
+      setStartDate(new Date(y, m - 1, d));
+    } else {
+      setStartDate(null);
+    }
+    if (e.localTime) {
+      const [h, min] = e.localTime.split(':').map(Number);
+      const t = new Date();
+      t.setHours(h, min, 0, 0);
+      setStartTime(t);
+    } else {
+      setStartTime(null);
+    }
+    setEndDate(null);
+    setEndTime(null);
+    if (e.timezone) setTimezone(e.timezone);
+    setIsOnline(false);
+    setLocation(e.venueName ?? '');
+    setAddress(e.address ?? '');
+    setCityRegion(e.cityRegion ?? '');
+    setStarted(true);
+  };
+
+  // Back to the search, which keeps what the user typed. Clears the show's
+  // details so "Create manually" doesn't open with them filled in.
+  const clearTicketmasterEvent = () => {
+    setSource(null);
+    setExternalEventId(null);
+    setTitle('');
+    setDescription('');
+    setCategory('social');
+    setCoverImage(null);
+    setStartDate(null);
+    setStartTime(null);
+    setLocation('');
+    setAddress('');
+    setCityRegion('');
+    setStarted(false);
+  };
+
+  const queryClient = useQueryClient();
+  const createMutation = useMutation({
+    mutationFn: (payload: Record<string, unknown>) =>
+      api.events.create(payload),
+    onSuccess: ({ data }) => {
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.invalidateQueries({ queryKey: ['hosted-events'] });
+      queryClient.invalidateQueries({ queryKey: ['joined-events'] });
+      router.replace(`/event/${data.id}`);
+    },
+    onError: (error) => {
+      const message =
+        error instanceof ApiError && error.statusCode === 401
+          ? 'Your session has expired. Sign in again to create events.'
+          : error.message || 'Something went wrong. Try again.';
+      Alert.alert("Couldn't create the event", message);
+    },
+  });
+
+  /**
+   * The form as the API expects it (see createEventWithGuestsSchema in
+   * services/api), or the problems to fix first.
+   */
+  const buildPayload = ():
+    | { payload: Record<string, unknown> }
+    | { problems: string[] } => {
+    const problems: string[] = [];
+    const show = source;
+
+    const start = show?.startTime
+      ? new Date(show.startTime)
+      : combineDateTime(startDate, startTime);
+    const end = show ? null : combineDateTime(endDate, endTime ?? startTime);
+
+    if (!show) {
+      if (!title.trim()) problems.push('Add an event title');
+      if (!description.trim()) problems.push('Add a description');
+      if (!startDate) problems.push('Pick a start date');
+      if (!startTime) problems.push('Pick a start time');
+      if (start && start.getTime() < Date.now()) {
+        problems.push('The start time has already passed');
+      }
+      if (start && end && end <= start) {
+        problems.push('The end has to be after the start');
+      }
+      if (isOnline && !isHttpUrl(virtualLink)) {
+        problems.push('Add the online link, starting with https://');
+      }
+      if (ticketType === 'paid' && !(Number(ticketPrice) >= 0)) {
+        problems.push('Enter a ticket price');
+      }
+    }
+    if (!start) problems.push('Pick a start date');
+    if (capacityLimit.trim() && !(parseInt(capacityLimit, 10) > 0)) {
+      problems.push('Capacity has to be a whole number above 0');
+    }
+    if (reminders.some((r) => r.amount < 1)) {
+      problems.push('Each reminder needs a number of days or hours');
+    }
+    if (problems.length || !start) {
+      return { problems: [...new Set(problems)] };
+    }
+
+    const rsvpBy = rsvpRequired ? combineDateTime(rsvpDeadline, null) : null;
+    if (rsvpBy) rsvpBy.setHours(23, 59, 0, 0);
+
+    return {
+      payload: {
+        title: title.trim(),
+        tagline: tagline.trim() || null,
+        description: description.trim() || null,
+        externalEventId: show ? externalEventId : null,
+        organizerType,
+        communityId: UUID_RE.test(communityId) ? communityId : null,
+        seriesId: UUID_RE.test(seriesId) ? seriesId : null,
+        startTime: start.toISOString(),
+        endTime: end ? end.toISOString() : null,
+        timezone: show?.timezone || timezone.trim() || 'UTC',
+        location: isOnline ? null : location.trim() || null,
+        address: isOnline ? null : address.trim() || null,
+        cityRegion: isOnline ? null : cityRegion.trim() || null,
+        latitude: show?.latitude ?? null,
+        longitude: show?.longitude ?? null,
+        isOnline,
+        virtualLink: isOnline ? virtualLink.trim() : null,
+        visibility: VISIBILITY[eventPrivacy],
+        status: 'published',
+        category,
+        coverImageUrl: coverImage && isHttpUrl(coverImage) ? coverImage : null,
+        capacityLimit: capacityLimit.trim()
+          ? parseInt(capacityLimit, 10)
+          : null,
+        coHostIds: userIds(coHosts),
+        invitedUserIds: userIds(invitedPeople),
+        phoneInvites: phoneInvites.map((p) => p.phone),
+        settings: {
+          galleryForAttendeesOnly,
+          showAddressToInvitees,
+          allowInviteOthers,
+          guestListVisibility,
+          rsvpRequired,
+          rsvpOption,
+          rsvpDeadline: rsvpBy ? rsvpBy.toISOString() : null,
+          chatEnabled,
+          whoCanChat,
+          mediaEnabled,
+          whoCanShareMedia,
+          reminders: reminders.map(({ amount, unit }) => ({ amount, unit })),
+          hasAgenda,
+          agendaItems: hasAgenda ? agendaItems : [],
+          whatToBring: whatToBring.trim() || null,
+          dressCode: dressCode.trim() || null,
+          accessibilityNotes: accessibilityNotes.trim() || null,
+          ageRestriction: ageRestriction.trim() || null,
+          ticketType,
+          ticketPrice:
+            ticketType === 'paid' && ticketPrice.trim()
+              ? Number(ticketPrice)
+              : null,
+          cancellationPolicy: cancellationPolicy.trim() || null,
+          feedbackEnabled,
+          feedbackVisibility,
+        },
+      },
+    };
+  };
+
+  const submit = () => {
+    if (createMutation.isPending) return;
+    const result = buildPayload();
+    if ('problems' in result) {
+      Alert.alert('Almost there', result.problems.join('\n'));
+      return;
+    }
+    createMutation.mutate(result.payload);
+  };
+
   const handleNext = () => {
     if (currentPage < 3) {
       setCurrentPage((currentPage + 1) as FormPage);
     } else {
-      router.back();
+      submit();
     }
   };
 
@@ -392,6 +729,66 @@ export default function CreateEventScreen() {
             </Text>
           </TouchableOpacity>
         ))}
+      </View>
+    </View>
+  );
+
+  const renderModePicker = () => (
+    <>
+      <SectionTitle>How do you want to start?</SectionTitle>
+      <OptionCards options={CREATE_MODES} value={mode} onChange={setMode} />
+    </>
+  );
+
+  // The show's details come from Ticketmaster and can't be edited here
+  const renderShowSummary = (e: TicketmasterEvent) => (
+    <View style={styles.showCard}>
+      <ShowImage uri={e.imageUrl} style={styles.showImage} />
+      <View style={styles.showBody}>
+        <View style={styles.showSourceRow}>
+          <Ionicons
+            name="ticket-outline"
+            size={14}
+            color={colors.primaryDark}
+          />
+          <Text style={styles.showSourceText}>From Ticketmaster</Text>
+        </View>
+        <Text style={styles.showTitle}>{e.name}</Text>
+        <View style={styles.showMetaRow}>
+          <Ionicons
+            name="calendar-outline"
+            size={16}
+            color={colors.textSecondary}
+          />
+          <Text style={styles.showMeta}>{formatWhen(e)}</Text>
+        </View>
+        {(e.venueName || e.cityRegion) && (
+          <View style={styles.showMetaRow}>
+            <Ionicons
+              name="location-outline"
+              size={16}
+              color={colors.textSecondary}
+            />
+            <Text style={styles.showMeta}>
+              {[e.venueName, e.address, e.cityRegion]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          </View>
+        )}
+        {!!description && (
+          <Text style={styles.showDescription} numberOfLines={4}>
+            {description}
+          </Text>
+        )}
+        <View style={styles.showActions}>
+          <TouchableOpacity onPress={() => Linking.openURL(e.url)} hitSlop={6}>
+            <Text style={styles.showLink}>View tickets</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={clearTicketmasterEvent} hitSlop={6}>
+            <Text style={styles.showLink}>Choose another show</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -460,20 +857,19 @@ export default function CreateEventScreen() {
       <View style={styles.dateTimeRow}>
         <View style={styles.dateTimeField}>
           <FieldLabel required>Start Date</FieldLabel>
-          <TextField
-            icon="calendar-outline"
-            placeholder="MM/DD/YYYY"
+          <DateTimeField
+            mode="date"
             value={startDate}
-            onChangeText={setStartDate}
+            onChange={setStartDate}
+            minimumDate={today()}
           />
         </View>
         <View style={styles.dateTimeField}>
           <FieldLabel required>Start Time</FieldLabel>
-          <TextField
-            icon="time-outline"
-            placeholder="HH:MM"
+          <DateTimeField
+            mode="time"
             value={startTime}
-            onChangeText={setStartTime}
+            onChange={setStartTime}
           />
         </View>
       </View>
@@ -481,20 +877,21 @@ export default function CreateEventScreen() {
       <View style={styles.dateTimeRow}>
         <View style={styles.dateTimeField}>
           <FieldLabel>End Date</FieldLabel>
-          <TextField
-            icon="calendar-outline"
-            placeholder="MM/DD/YYYY"
+          <DateTimeField
+            mode="date"
             value={endDate}
-            onChangeText={setEndDate}
+            onChange={setEndDate}
+            minimumDate={startDate ?? today()}
+            clearable
           />
         </View>
         <View style={styles.dateTimeField}>
           <FieldLabel>End Time</FieldLabel>
-          <TextField
-            icon="time-outline"
-            placeholder="HH:MM"
+          <DateTimeField
+            mode="time"
             value={endTime}
-            onChangeText={setEndTime}
+            onChange={setEndTime}
+            clearable
           />
         </View>
       </View>
@@ -678,6 +1075,218 @@ export default function CreateEventScreen() {
     </>
   );
 
+  // Sections shared by the manual form and the Ticketmaster flow
+  const renderInvites = () => (
+    <>
+      <PeopleSelector
+        label="Invite People"
+        selectedPeople={invitedPeople}
+        onAdd={() => setShowInviteModal(true)}
+        onRemove={removeInvitedPerson}
+        addButtonText="Add People"
+        modalVisible={showInviteModal}
+        onModalClose={() => {
+          setShowInviteModal(false);
+          setInviteSearch('');
+        }}
+        modalTitle="Invite People"
+        availablePeople={AVAILABLE_CONTACTS}
+        onTogglePerson={toggleInvitedPerson}
+        searchQuery={inviteSearch}
+        onSearchChange={setInviteSearch}
+        phoneInvites={phoneInvites}
+        onAddPhone={addPhoneInvite}
+        onRemovePhone={removePhoneInvite}
+      />
+    </>
+  );
+
+  const renderAllowInviteOthers = () => (
+    <ToggleRow
+      label="Allow invitees to invite others"
+      value={allowInviteOthers}
+      onValueChange={setAllowInviteOthers}
+    />
+  );
+
+  const renderRsvp = () => (
+    <>
+      <ToggleRow
+        label="RSVP Required"
+        value={rsvpRequired}
+        onValueChange={setRsvpRequired}
+      />
+
+      {rsvpRequired && (
+        <View style={styles.indentedSection}>
+          <View style={styles.inputGroup}>
+            <FieldLabel>RSVP Options</FieldLabel>
+            <RadioGroup
+              value={rsvpOption}
+              onChange={setRsvpOption}
+              options={[
+                { value: 'three-way', label: 'Going / Maybe / Not Going' },
+                { value: 'two-way', label: 'Going / Not Going' },
+              ]}
+            />
+          </View>
+
+          <FieldLabel>RSVP Deadline</FieldLabel>
+          <DateTimeField
+            mode="date"
+            value={rsvpDeadline}
+            onChange={setRsvpDeadline}
+            placeholder="No deadline"
+            minimumDate={today()}
+            clearable
+          />
+        </View>
+      )}
+    </>
+  );
+
+  const renderChatAndMedia = () => (
+    <>
+      <SectionTitle>Chat & Media</SectionTitle>
+
+      <ToggleRow
+        label="Event Chat Enabled"
+        value={chatEnabled}
+        onValueChange={setChatEnabled}
+      />
+
+      {chatEnabled && (
+        <View style={styles.indentedSection}>
+          <View style={styles.inputGroup}>
+            <FieldLabel>Who can chat</FieldLabel>
+            <RadioGroup
+              value={whoCanChat}
+              onChange={setWhoCanChat}
+              options={[
+                {
+                  value: 'hosts',
+                  label: 'Only Hosts',
+                  hint: 'Invitees can read but not post',
+                },
+                {
+                  value: 'invitees',
+                  label: 'Invitees',
+                  hint: 'Hosts and people invited to this event',
+                },
+              ]}
+            />
+          </View>
+        </View>
+      )}
+
+      <ToggleRow
+        label="Photos & Videos Enabled"
+        value={mediaEnabled}
+        onValueChange={setMediaEnabled}
+      />
+
+      {mediaEnabled && (
+        <View style={styles.indentedSection}>
+          <View style={styles.inputGroup}>
+            <FieldLabel>Who can share photos & videos</FieldLabel>
+            <RadioGroup
+              value={whoCanShareMedia}
+              onChange={setWhoCanShareMedia}
+              options={[
+                {
+                  value: 'hosts',
+                  label: 'Only Hosts',
+                  hint: 'Invitees can view but not add',
+                },
+                {
+                  value: 'invitees',
+                  label: 'Invitees',
+                  hint: 'Hosts and people invited to this event',
+                },
+              ]}
+            />
+          </View>
+        </View>
+      )}
+    </>
+  );
+
+  const renderReminders = () => (
+    <>
+      <SectionTitle>Notifications & Reminders</SectionTitle>
+
+      <View style={styles.inputGroup}>
+        <FieldLabel>Reminders</FieldLabel>
+        {reminders.length === 0 && (
+          <Text style={styles.reminderEmpty}>No reminders</Text>
+        )}
+        {reminders.map((r) => (
+          <View key={r.id} style={styles.reminderRow}>
+            <TextField
+              value={r.amount ? String(r.amount) : ''}
+              onChangeText={(text) => {
+                const n = parseInt(text.replace(/[^0-9]/g, ''), 10);
+                updateReminder(r.id, { amount: Number.isNaN(n) ? 0 : n });
+              }}
+              keyboardType="number-pad"
+              maxLength={3}
+              placeholder="1"
+              containerStyle={styles.reminderAmount}
+              accessibilityLabel="Reminder amount"
+            />
+            <View style={styles.reminderUnits}>
+              {REMINDER_UNITS.map((u) => (
+                <Chip
+                  key={u.value}
+                  label={u.label}
+                  selected={r.unit === u.value}
+                  onPress={() => updateReminder(r.id, { unit: u.value })}
+                />
+              ))}
+            </View>
+            <Text style={styles.reminderBefore}>before</Text>
+            <TouchableOpacity
+              onPress={() => removeReminder(r.id)}
+              hitSlop={8}
+              accessibilityLabel="Remove reminder"
+            >
+              <Ionicons
+                name="trash-outline"
+                size={18}
+                color={colors.textMuted}
+              />
+            </TouchableOpacity>
+          </View>
+        ))}
+        <Button
+          label="Add reminder"
+          variant="ghost"
+          icon="add"
+          onPress={addReminder}
+          disabled={reminders.length >= 5}
+        />
+      </View>
+    </>
+  );
+
+  // Ticketmaster: the show is fixed, so only the meetup settings are asked
+  const renderTicketmasterSettings = (e: TicketmasterEvent) => (
+    <>
+      {renderShowSummary(e)}
+
+      <SectionTitle>Invite Friends</SectionTitle>
+      {renderInvites()}
+      {renderAllowInviteOthers()}
+
+      <SectionTitle>RSVP</SectionTitle>
+      {renderRsvp()}
+
+      {renderChatAndMedia()}
+
+      {renderReminders()}
+    </>
+  );
+
   const renderPage2 = () => (
     <>
       <SectionTitle>Hosting As</SectionTitle>
@@ -745,23 +1354,7 @@ export default function CreateEventScreen() {
         onSearchChange={setCoHostSearch}
       />
 
-      <PeopleSelector
-        label="Invite People"
-        selectedPeople={invitedPeople}
-        onAdd={() => setShowInviteModal(true)}
-        onRemove={removeInvitedPerson}
-        addButtonText="Add People"
-        modalVisible={showInviteModal}
-        onModalClose={() => {
-          setShowInviteModal(false);
-          setInviteSearch('');
-        }}
-        modalTitle="Invite People"
-        availablePeople={AVAILABLE_CONTACTS}
-        onTogglePerson={toggleInvitedPerson}
-        searchQuery={inviteSearch}
-        onSearchChange={setInviteSearch}
-      />
+      {renderInvites()}
 
       <View style={styles.inputGroup}>
         <FieldLabel required>Event Privacy</FieldLabel>
@@ -791,11 +1384,7 @@ export default function CreateEventScreen() {
         />
       </View>
 
-      <ToggleRow
-        label="Allow invitees to invite others"
-        value={allowInviteOthers}
-        onValueChange={setAllowInviteOthers}
-      />
+      {renderAllowInviteOthers()}
 
       <View style={styles.inputGroup}>
         <FieldLabel>Guest List Visibility</FieldLabel>
@@ -810,84 +1399,9 @@ export default function CreateEventScreen() {
         />
       </View>
 
-      <ToggleRow
-        label="RSVP Required"
-        value={rsvpRequired}
-        onValueChange={setRsvpRequired}
-      />
+      {renderRsvp()}
 
-      {rsvpRequired && (
-        <View style={styles.indentedSection}>
-          <View style={styles.inputGroup}>
-            <FieldLabel>RSVP Options</FieldLabel>
-            <RadioGroup
-              value={rsvpOption}
-              onChange={setRsvpOption}
-              options={[
-                { value: 'three-way', label: 'Going / Maybe / Not Going' },
-                { value: 'two-way', label: 'Going / Not Going' },
-              ]}
-            />
-          </View>
-
-          <FieldLabel>RSVP Deadline</FieldLabel>
-          <TextField
-            icon="calendar-outline"
-            placeholder="MM/DD/YYYY"
-            value={rsvpDeadline}
-            onChangeText={setRsvpDeadline}
-          />
-        </View>
-      )}
-
-      <SectionTitle>Chat & Sharing</SectionTitle>
-
-      <ToggleRow
-        label="Event Chat Enabled"
-        value={chatEnabled}
-        onValueChange={setChatEnabled}
-      />
-
-      {chatEnabled && (
-        <View style={styles.indentedSection}>
-          <View style={styles.inputGroup}>
-            <FieldLabel>Who can chat</FieldLabel>
-            <RadioGroup
-              value={whoCanChat}
-              onChange={setWhoCanChat}
-              options={[
-                { value: 'hosts', label: 'Only Hosts' },
-                { value: 'attendees', label: 'Attendees' },
-              ]}
-            />
-          </View>
-
-          <View style={styles.inputGroup}>
-            <FieldLabel>Who can post media</FieldLabel>
-            <RadioGroup
-              value={whoCanPostMedia}
-              onChange={setWhoCanPostMedia}
-              options={[
-                { value: 'hosts', label: 'Hosts' },
-                { value: 'attendees', label: 'Attendees' },
-                { value: 'everyone', label: 'Everyone' },
-              ]}
-            />
-          </View>
-
-          <View style={styles.inputGroup}>
-            <FieldLabel>Who can upload</FieldLabel>
-            <RadioGroup
-              value={whoCanUpload}
-              onChange={setWhoCanUpload}
-              options={[
-                { value: 'attendees', label: 'Attendees only' },
-                { value: 'hosts', label: 'Hosts only' },
-              ]}
-            />
-          </View>
-        </View>
-      )}
+      {renderChatAndMedia()}
     </>
   );
 
@@ -965,23 +1479,7 @@ export default function CreateEventScreen() {
         numberOfLines={3}
       />
 
-      <SectionTitle>Notifications & Reminders</SectionTitle>
-
-      <View style={styles.inputGroup}>
-        <FieldLabel>Reminders</FieldLabel>
-        <View style={styles.checkboxGroup}>
-          <CheckRow
-            label="24h before"
-            checked={reminder24h}
-            onPress={() => setReminder24h(!reminder24h)}
-          />
-          <CheckRow
-            label="1h before"
-            checked={reminder1h}
-            onPress={() => setReminder1h(!reminder1h)}
-          />
-        </View>
-      </View>
+      {renderReminders()}
 
       <SectionTitle>Reviews & Feedback</SectionTitle>
 
@@ -1012,31 +1510,85 @@ export default function CreateEventScreen() {
     <View style={styles.container}>
       <ScreenHeader
         title="Create Event"
-        leftLabel="Cancel"
-        onLeftPress={() => router.back()}
+        leftLabel={started && (source || currentPage === 1) ? 'Back' : 'Cancel'}
+        onLeftPress={() =>
+          source
+            ? clearTicketmasterEvent()
+            : started && currentPage === 1
+              ? setStarted(false)
+              : router.back()
+        }
       >
-        {renderStepper()}
+        {started && !source && renderStepper()}
       </ScreenHeader>
 
       <ScrollView
-        style={styles.content}
+        ref={scrollRef}
+        style={[
+          styles.content,
+          keyboardHeight > 0 && {
+            marginBottom: keyboardHeight + DONE_BAR_HEIGHT,
+          },
+        ]}
         contentContainerStyle={styles.contentInner}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScroll={(e) => {
+          scrollY.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
       >
-        {currentPage === 1 && renderPage1()}
-        {currentPage === 2 && renderPage2()}
-        {currentPage === 3 && renderPage3()}
+        {!started && renderModePicker()}
+        {/* Hidden rather than unmounted while a show is open, so going
+            back keeps the search and its results */}
+        {mode === 'ticketmaster' && (
+          <View
+            style={[{ marginTop: spacing.lg }, started && { display: 'none' }]}
+          >
+            <TicketmasterSearch onSelect={applyTicketmasterEvent} />
+          </View>
+        )}
+        {started && source && renderTicketmasterSettings(source)}
+        {started && !source && currentPage === 1 && renderPage1()}
+        {started && !source && currentPage === 2 && renderPage2()}
+        {started && !source && currentPage === 3 && renderPage3()}
         <View style={styles.bottomPadding} />
       </ScrollView>
 
-      <View style={styles.bottomBar}>
-        <Button
-          label={currentPage === 3 ? 'Create Event' : 'Next'}
-          onPress={handleNext}
-          fullWidth
-        />
-      </View>
+      {keyboardHeight > 0 && (
+        <View style={[styles.doneBar, { bottom: keyboardHeight }]}>
+          <TouchableOpacity
+            onPress={Keyboard.dismiss}
+            hitSlop={8}
+            accessibilityRole="button"
+          >
+            <Text style={styles.doneBarText}>Done</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {!keyboardHeight && !started && mode === 'manual' && (
+        <View style={styles.bottomBar}>
+          <Button
+            label="Continue"
+            onPress={() => {
+              setCurrentPage(1);
+              setStarted(true);
+            }}
+            fullWidth
+          />
+        </View>
+      )}
+      {!keyboardHeight && started && (
+        <View style={styles.bottomBar}>
+          <Button
+            label={source || currentPage === 3 ? 'Create Event' : 'Next'}
+            onPress={source ? submit : handleNext}
+            loading={createMutation.isPending}
+            fullWidth
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -1098,6 +1650,57 @@ const styles = StyleSheet.create({
   },
   noMargin: {
     marginBottom: 0,
+  },
+  showCard: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+    marginTop: spacing.lg,
+  },
+  showImage: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    backgroundColor: colors.surfaceAlt,
+  },
+  showBody: {
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  showSourceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  showSourceText: {
+    ...typography.caption,
+    color: colors.primaryDark,
+  },
+  showTitle: {
+    ...typography.h2,
+  },
+  showMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  showMeta: {
+    ...typography.bodySecondary,
+    flex: 1,
+  },
+  showDescription: {
+    ...typography.bodySecondary,
+    marginTop: spacing.xs,
+  },
+  showActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: spacing.sm,
+  },
+  showLink: {
+    ...typography.label,
+    color: colors.primaryDark,
   },
   coverPhotoBox: {
     height: 180,
@@ -1222,6 +1825,47 @@ const styles = StyleSheet.create({
   },
   radioText: {
     ...typography.body,
+  },
+  reminderEmpty: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginBottom: spacing.sm,
+  },
+  reminderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  doneBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: DONE_BAR_HEIGHT,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingHorizontal: GUTTER,
+    backgroundColor: colors.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  doneBarText: { ...typography.label, fontSize: 16, color: colors.primary },
+  reminderAmount: {
+    width: 64,
+    marginBottom: 0,
+  },
+  reminderUnits: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  reminderBefore: {
+    ...typography.bodySecondary,
+    flex: 1,
+  },
+  radioHint: {
+    ...typography.caption,
+    marginTop: 2,
   },
   checkboxGroup: {
     gap: spacing.sm,

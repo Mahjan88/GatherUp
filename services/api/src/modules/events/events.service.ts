@@ -1,25 +1,83 @@
-import { eq, and, desc, gte, lte, count } from 'drizzle-orm';
+import { randomBytes } from 'node:crypto';
+import { eq, and, desc, gte, lte, count, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { events } from '../../db/schema/events.js';
 import { eventMembers } from '../../db/schema/event-members.js';
+import { eventInvitations } from '../../db/schema/event-invitations.js';
 import { users } from '../../db/schema/users.js';
-import type { CreateEventInput, UpdateEventInput, GetEventsQuery } from './events.schema.js';
+import type {
+  CreateEventWithGuestsInput,
+  UpdateEventInput,
+  GetEventsQuery,
+} from './events.schema.js';
 
 export class EventsService {
   constructor(private app: FastifyInstance) {}
 
-  async create(hostId: string, input: CreateEventInput) {
-    const [created] = await this.app.db
-      .insert(events)
-      .values({
-        ...input,
-        hostId,
-        startTime: new Date(input.startTime),
-        endTime: input.endTime ? new Date(input.endTime) : null,
-      })
-      .returning();
+  /**
+   * Creates the event and its guest list in one transaction. The
+   * on_event_created trigger adds the host as a joined member. Co-hosts and
+   * invited users become 'invited' members; phone numbers become pending
+   * event_invitations rows (with a token) for the SMS step to send later.
+   */
+  async create(hostId: string, input: CreateEventWithGuestsInput) {
+    const { coHostIds, invitedUserIds, phoneInvites, ...eventInput } = input;
+    const published = eventInput.status === 'published';
 
-    return created;
+    return this.app.db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(events)
+        .values({
+          ...eventInput,
+          hostId,
+          startTime: new Date(eventInput.startTime),
+          endTime: eventInput.endTime ? new Date(eventInput.endTime) : null,
+          publishedAt: published ? new Date() : null,
+        })
+        .returning();
+
+      // A co-host also listed as an invitee stays a co-host
+      const coHosts = new Set(coHostIds.filter((id) => id !== hostId));
+      const invitees = new Set(
+        invitedUserIds.filter((id) => id !== hostId && !coHosts.has(id))
+      );
+      const members = [
+        ...[...coHosts].map((userId) => ({ userId, role: 'cohost' as const })),
+        ...[...invitees].map((userId) => ({ userId, role: 'member' as const })),
+      ];
+      if (members.length) {
+        await tx
+          .insert(eventMembers)
+          .values(
+            members.map((m) => ({
+              eventId: created.id,
+              userId: m.userId,
+              role: m.role,
+              status: 'invited' as const,
+              invitedBy: hostId,
+            }))
+          )
+          .onConflictDoNothing();
+      }
+
+      const phones = [...new Set(phoneInvites)];
+      if (phones.length) {
+        await tx.insert(eventInvitations).values(
+          phones.map((invitedPhone) => ({
+            eventId: created.id,
+            invitedPhone,
+            invitedBy: hostId,
+            token: randomBytes(16).toString('base64url'),
+          }))
+        );
+      }
+
+      return {
+        ...created,
+        invitedCount: members.length,
+        phoneInviteCount: phones.length,
+      };
+    });
   }
 
   async getById(eventId: string) {
@@ -27,7 +85,7 @@ export class EventsService {
       where: eq(events.id, eventId),
     });
 
-    if (!result) throw new Error('Event not found');
+    if (!result) throw Object.assign(new Error('Event not found'), { statusCode: 404 });
 
     // Get host info
     const host = await this.app.db.query.users.findFirst({
@@ -89,7 +147,7 @@ export class EventsService {
       where: and(eq(events.id, eventId), eq(events.hostId, hostId)),
     });
 
-    if (!existing) throw new Error('Event not found or not authorized');
+    if (!existing) throw Object.assign(new Error('Event not found or not authorized'), { statusCode: 404 });
 
     const updateData: Record<string, unknown> = { ...input };
     if (input.startTime) updateData.startTime = new Date(input.startTime);
@@ -109,7 +167,7 @@ export class EventsService {
       where: and(eq(events.id, eventId), eq(events.hostId, hostId)),
     });
 
-    if (!existing) throw new Error('Event not found or not authorized');
+    if (!existing) throw Object.assign(new Error('Event not found or not authorized'), { statusCode: 404 });
 
     await this.app.db.delete(events).where(eq(events.id, eventId));
   }
@@ -124,18 +182,30 @@ export class EventsService {
 
   async getJoinedEvents(userId: string) {
     const results = await this.app.db
-      .select({ events })
+      .select({
+        events,
+        hostFirstName: users.firstName,
+        hostLastName: users.lastName,
+        hostAvatarUrl: users.avatarUrl,
+      })
       .from(eventMembers)
       .innerJoin(events, eq(eventMembers.eventId, events.id))
+      .leftJoin(users, eq(events.hostId, users.id))
       .where(
         and(
           eq(eventMembers.userId, userId),
-          eq(eventMembers.status, 'joined')
+          eq(eventMembers.status, 'joined'),
+          isNull(events.deletedAt)
         )
       )
       .orderBy(desc(events.startTime));
 
-    return results.map((r) => r.events);
+    return results.map((r) => ({
+      ...r.events,
+      hostName:
+        [r.hostFirstName, r.hostLastName].filter(Boolean).join(' ') || null,
+      hostAvatarUrl: r.hostAvatarUrl,
+    }));
   }
 
   // --- Member management ---
@@ -163,7 +233,7 @@ export class EventsService {
       )
       .returning();
 
-    if (!updated) throw new Error('Invitation not found');
+    if (!updated) throw Object.assign(new Error('Invitation not found'), { statusCode: 404 });
     return updated;
   }
 
@@ -190,7 +260,7 @@ export class EventsService {
       )
       .returning();
 
-    if (!updated) throw new Error('Join request not found');
+    if (!updated) throw Object.assign(new Error('Join request not found'), { statusCode: 404 });
     return updated;
   }
 
@@ -203,7 +273,7 @@ export class EventsService {
       )
       .returning();
 
-    if (!updated) throw new Error('Join request not found');
+    if (!updated) throw Object.assign(new Error('Join request not found'), { statusCode: 404 });
     return updated;
   }
 }

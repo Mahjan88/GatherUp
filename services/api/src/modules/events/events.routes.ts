@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { EventsService } from './events.service.js';
 import {
-  createEventSchema,
+  createEventWithGuestsSchema,
   updateEventSchema,
   getEventsQuerySchema,
   inviteSchema,
@@ -21,7 +21,7 @@ export async function eventsRoutes(app: FastifyInstance) {
 
   // POST /api/events
   app.post('/', { preHandler: [app.authenticate] }, async (request, reply) => {
-    const body = createEventSchema.parse(request.body);
+    const body = createEventWithGuestsSchema.parse(request.body);
     const event = await service.create(request.userId!, body);
     return reply.status(201).send({ data: event });
   });

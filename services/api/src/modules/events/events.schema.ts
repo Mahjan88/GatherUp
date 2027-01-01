@@ -10,12 +10,25 @@ const eventSettingsSchema = z.object({
   rsvpRequired: z.boolean().default(false),
   rsvpOption: z.enum(['three-way', 'two-way']).default('two-way'),
   rsvpDeadline: z.string().datetime().nullable().optional(),
+  // Read by lib/event-access.ts and the RLS helpers in supabase/migrations.
+  // 'invitees' = hosts plus anyone invited to or joined in the event.
   chatEnabled: z.boolean().default(true),
-  whoCanChat: z.enum(['hosts', 'attendees']).default('attendees'),
-  whoCanPostMedia: z.enum(['hosts', 'attendees', 'everyone']).default('attendees'),
-  whoCanUpload: z.enum(['attendees', 'hosts']).default('attendees'),
-  reminder24h: z.boolean().default(true),
-  reminder1h: z.boolean().default(true),
+  whoCanChat: z.enum(['hosts', 'invitees']).default('invitees'),
+  mediaEnabled: z.boolean().default(true),
+  whoCanShareMedia: z.enum(['hosts', 'invitees']).default('invitees'),
+  /** "{amount} {unit} before the event starts" */
+  reminders: z
+    .array(
+      z.object({
+        amount: z.number().int().min(1).max(365),
+        unit: z.enum(['days', 'hours']),
+      })
+    )
+    .max(5)
+    .default([
+      { amount: 1, unit: 'days' },
+      { amount: 1, unit: 'hours' },
+    ]),
   hasAgenda: z.boolean().default(false),
   agendaItems: z.array(z.object({
     id: z.string(),
@@ -40,6 +53,7 @@ export const createEventSchema = z.object({
   description: z.string().nullable().optional(),
   communityId: z.string().uuid().nullable().optional(),
   seriesId: z.string().uuid().nullable().optional(),
+  externalEventId: z.string().uuid().nullable().optional(),
   organizerType: z.enum(['user', 'community']).default('user'),
   startTime: z.string().datetime(),
   endTime: z.string().datetime().nullable().optional(),
@@ -59,6 +73,23 @@ export const createEventSchema = z.object({
   coverImageUrl: z.string().url().nullable().optional(),
   capacityLimit: z.number().int().positive().nullable().optional(),
   settings: eventSettingsSchema,
+});
+
+/** Phone numbers in E.164 form, e.g. +12065550123 */
+const phoneSchema = z
+  .string()
+  .regex(/^\+\d{8,15}$/, 'Phone numbers must look like +12065550123');
+
+export const createEventWithGuestsSchema = createEventSchema.extend({
+  status: z
+    .enum(['draft', 'published', 'cancelled', 'completed'])
+    .default('published'),
+  /** GatherUp users to add as co-hosts */
+  coHostIds: z.array(z.string().uuid()).max(20).default([]),
+  /** GatherUp users to invite */
+  invitedUserIds: z.array(z.string().uuid()).max(200).default([]),
+  /** People to invite by text who may not be on GatherUp yet */
+  phoneInvites: z.array(phoneSchema).max(50).default([]),
 });
 
 export const updateEventSchema = createEventSchema.partial();
@@ -88,5 +119,8 @@ export const memberActionSchema = z.object({
 
 export type EventSettings = z.infer<typeof eventSettingsSchema>;
 export type CreateEventInput = z.infer<typeof createEventSchema>;
+export type CreateEventWithGuestsInput = z.infer<
+  typeof createEventWithGuestsSchema
+>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 export type GetEventsQuery = z.infer<typeof getEventsQuerySchema>;
