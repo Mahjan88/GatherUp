@@ -26,10 +26,10 @@ const TABS: {
   activeIcon: IconName;
 }[] = [
   {
-    label: 'Explore',
-    route: '/explore',
-    icon: 'compass-outline',
-    activeIcon: 'compass',
+    label: 'Home',
+    route: '/home',
+    icon: 'home-outline',
+    activeIcon: 'home',
   },
   {
     label: 'My Events',

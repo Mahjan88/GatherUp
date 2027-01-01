@@ -3,6 +3,7 @@ import { View, StyleSheet, ScrollView, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import { useSavedEvents } from '../../lib/saved';
 import { useAuth } from '../../contexts/AuthContext';
 import Header from '../../components/Header';
 import EventCard, { EventCardData } from '../../components/EventCard';
@@ -25,9 +26,6 @@ const FILTERS: { value: MyEventsFilter; label: string }[] = [
   { value: 'saved', label: 'Saved' },
   { value: 'past', label: 'Past' },
 ];
-
-// TODO: Replace with real data from API (saved events aren't stored yet)
-const SAVED_EVENTS: EventCardData[] = [];
 
 /** A row from GET /api/events/hosted or /joined (Drizzle's camelCase columns) */
 interface EventRow {
@@ -86,6 +84,7 @@ export default function MyEventsScreen() {
   const { session, profile } = useAuth();
 
   const userId = session?.user.id;
+  const saved = useSavedEvents();
   // Hosting: events you set up yourself. Upcoming / Past: everything you're
   // going to, including Ticketmaster shows you made a plan for.
   const hosted = useQuery({
@@ -95,7 +94,7 @@ export default function MyEventsScreen() {
   });
   const joined = useQuery({
     queryKey: ['joined-events', userId],
-    queryFn: () => api.events.getJoined() as Promise<{ data: EventRow[] }>,
+    queryFn: () => api.events.getJoined(),
     enabled: !!session,
   });
   const myName =
@@ -131,7 +130,7 @@ export default function MyEventsScreen() {
   const events: EventCardData[] = {
     upcoming: upcomingEvents,
     hosting: hostingEvents,
-    saved: SAVED_EVENTS,
+    saved: saved.events,
     past: pastEvents,
   }[filter];
   const empty = EMPTY_COPY[filter];
@@ -139,7 +138,7 @@ export default function MyEventsScreen() {
   const onEmptyAction = () => {
     if (filter === 'hosting') router.push('/event/create');
     else if (filter === 'past') router.push('/event/past');
-    else router.push('/(tabs)/explore');
+    else router.push('/discover');
   };
 
   const openMenu = (event: EventCardData) => {

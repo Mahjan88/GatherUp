@@ -1,5 +1,6 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useState } from 'react';
 import {
+  Alert,
   View,
   Text,
   StyleSheet,
@@ -27,6 +28,8 @@ import { colors, radius, spacing, typography, GUTTER } from '../../theme';
 import { HERO_IMAGE } from '../../constants/images';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
+import { confirmLeave, useRsvp } from '../../lib/rsvp';
+import { useSavedEvents } from '../../lib/saved';
 
 interface EventDetail {
   id: string;
@@ -58,6 +61,9 @@ interface EventDetail {
   isTicketmaster: boolean;
   /** The signed-in user created this event */
   isMine: boolean;
+  hasStarted: boolean;
+  /** Joining sends a request to the host instead */
+  requiresApproval: boolean;
 }
 
 const fullName = (u: { first_name: string; last_name: string | null }) =>
@@ -130,11 +136,14 @@ async function fetchEventDetail(
     myStatus: e.members?.find((m) => m.user_id === userId)?.status,
     isTicketmaster: e.external_event_id != null,
     isMine: !!userId && e.host_id === userId,
+    hasStarted: start.getTime() < Date.now(),
+    // Same rule as needsApproval() in the API
+    requiresApproval:
+      e.visibility !== 'public' || settings.requiresApproval === true,
   };
 }
 
 type DetailTab = 'about' | 'chat' | 'photos' | 'attendees';
-type RsvpState = 'none' | 'going';
 
 const HERO_HEIGHT = 260;
 
@@ -162,13 +171,16 @@ function DetailMetaRow({
 export default function EventDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams();
+  // Opened from a link there is nothing to go back to
+  const goBack = () =>
+    router.canGoBack() ? router.back() : router.replace('/(tabs)/home');
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>('about');
-  const [saved, setSaved] = useState(false);
+  const { isSaved, toggleSaved } = useSavedEvents();
+  const saved = isSaved(String(id));
   const [following, setFollowing] = useState(false);
-  // TODO: Wire RSVP to the API
-  const [rsvp, setRsvp] = useState<RsvpState>('none');
+  const rsvp = useRsvp();
 
   const { session } = useAuth();
   const { data: event, isLoading } = useQuery({
@@ -177,14 +189,10 @@ export default function EventDetailScreen() {
     enabled: !!id,
   });
 
-  useEffect(() => {
-    if (event?.myStatus === 'joined') setRsvp('going');
-  }, [event?.myStatus]);
-
   if (isLoading) {
     return (
       <View style={styles.container}>
-        <ScreenHeader showBack onBack={() => router.push('/(tabs)/explore')} />
+        <ScreenHeader showBack onBack={goBack} />
         <View style={styles.emptyWrap}>
           <ActivityIndicator color={colors.primary} />
         </View>
@@ -195,7 +203,7 @@ export default function EventDetailScreen() {
   if (!event) {
     return (
       <View style={styles.container}>
-        <ScreenHeader showBack onBack={() => router.push('/(tabs)/explore')} />
+        <ScreenHeader showBack onBack={goBack} />
         <View style={styles.emptyWrap}>
           <EmptyState
             icon="calendar-outline"
@@ -206,6 +214,15 @@ export default function EventDetailScreen() {
       </View>
     );
   }
+
+  const saving = rsvp.savingFor(event.id);
+  const join = () => {
+    if (session) rsvp.answer(event.id, 'join');
+    else Alert.alert('Sign in to join events');
+  };
+  // Private events stop being visible once you decline, so leave the page
+  const decline = () =>
+    rsvp.answer(event.id, 'decline', event.isPrivate ? goBack : undefined);
 
   const coords = event.coordinates;
   // Static map URL using OpenStreetMap tile service
@@ -276,7 +293,7 @@ export default function EventDetailScreen() {
             <IconButton
               name="chevron-back"
               variant="glass"
-              onPress={() => router.push('/(tabs)/explore')}
+              onPress={goBack}
               accessibilityLabel="Back"
             />
             <View style={styles.heroActionsRight}>
@@ -292,7 +309,7 @@ export default function EventDetailScreen() {
                 name={saved ? 'bookmark' : 'bookmark-outline'}
                 variant="glass"
                 size={20}
-                onPress={() => setSaved((s) => !s)}
+                onPress={() => toggleSaved(String(id))}
                 accessibilityLabel="Save"
               />
             </View>
@@ -456,13 +473,18 @@ export default function EventDetailScreen() {
 
       {/* Sticky bottom CTA */}
       <View style={styles.bottomBar}>
-        {rsvp === 'going' ? (
+        {event.myStatus === 'joined' ? (
           <View style={styles.bottomRow}>
             <Button
-              label="You're Going"
+              label={event.isMine ? "You're Hosting" : "You're Going"}
               variant="outline"
               icon="checkmark-circle"
-              onPress={() => setRsvp('none')}
+              loading={saving === 'decline'}
+              onPress={
+                event.isMine || event.hasStarted
+                  ? undefined
+                  : () => confirmLeave(event.title, decline)
+              }
               style={{ flex: 1 }}
             />
             {event.isGroupChatEnabled && (
@@ -474,11 +496,40 @@ export default function EventDetailScreen() {
               />
             )}
           </View>
+        ) : event.hasStarted ? (
+          <Button label="This event has started" fullWidth disabled />
+        ) : event.myStatus === 'invited' ? (
+          <View style={styles.bottomRow}>
+            <Button
+              label="Decline"
+              variant="outline"
+              loading={saving === 'decline'}
+              disabled={rsvp.isSaving}
+              onPress={decline}
+              style={{ flex: 1 }}
+            />
+            <Button
+              label="Accept"
+              loading={saving === 'accept'}
+              disabled={rsvp.isSaving}
+              onPress={() => rsvp.answer(event.id, 'accept')}
+              style={{ flex: 1 }}
+            />
+          </View>
+        ) : event.myStatus === 'pending' ? (
+          <Button
+            label="Requested"
+            variant="soft"
+            icon="time-outline"
+            fullWidth
+            disabled
+          />
         ) : (
           <Button
-            label="Join Event"
+            label={event.requiresApproval ? 'Request to Join' : 'Join Event'}
             fullWidth
-            onPress={() => setRsvp('going')}
+            loading={!!saving}
+            onPress={join}
           />
         )}
       </View>

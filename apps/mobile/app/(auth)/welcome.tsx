@@ -116,7 +116,7 @@ export default function WelcomeScreen() {
 
       {/* Fixed logo, stays put while slides move underneath */}
       <View style={styles.brand} pointerEvents="none">
-        <BrandMark size={52} light stacked />
+        <BrandMark size={42} light stacked />
       </View>
 
       <View style={styles.bottom}>
@@ -185,6 +185,10 @@ const TEXT_SHADOW = {
   textShadowRadius: 4,
 };
 
+/** Where the fixed logo starts, and the room it takes above the slide text. */
+const BRAND_TOP = 108;
+const BRAND_HEIGHT = 120;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -192,7 +196,7 @@ const styles = StyleSheet.create({
   },
   brand: {
     position: 'absolute',
-    top: 110,
+    top: BRAND_TOP,
     left: 0,
     right: 0,
     alignItems: 'center',
@@ -209,7 +213,7 @@ const styles = StyleSheet.create({
   },
   slideText: {
     // Sits just under the fixed logo
-    marginTop: 110 + 118,
+    marginTop: BRAND_TOP + BRAND_HEIGHT,
     paddingHorizontal: GUTTER + 12,
     alignItems: 'center',
   },

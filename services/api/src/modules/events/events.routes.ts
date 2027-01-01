@@ -4,6 +4,7 @@ import {
   createEventWithGuestsSchema,
   updateEventSchema,
   getEventsQuerySchema,
+  getRecommendedQuerySchema,
   inviteSchema,
   respondInvitationSchema,
   memberActionSchema,
@@ -35,6 +36,25 @@ export async function eventsRoutes(app: FastifyInstance) {
   // GET /api/events/joined — events I've joined
   app.get('/joined', { preHandler: [app.authenticate] }, async (request, reply) => {
     const events = await service.getJoinedEvents(request.userId!);
+    return reply.send({ data: events });
+  });
+
+  // GET /api/events/invited — invitations I haven't answered
+  app.get('/invited', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const events = await service.getInvitedEvents(request.userId!);
+    return reply.send({ data: events });
+  });
+
+  // GET /api/events/communities — new events from communities I follow
+  app.get('/communities', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const events = await service.getCommunityEvents(request.userId!);
+    return reply.send({ data: events });
+  });
+
+  // GET /api/events/recommended — "For You"
+  app.get('/recommended', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const query = getRecommendedQuerySchema.parse(request.query);
+    const events = await service.getRecommendedEvents(request.userId!, query);
     return reply.send({ data: events });
   });
 

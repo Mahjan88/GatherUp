@@ -1,7 +1,7 @@
 import { Tabs } from 'expo-router';
 import type { ColorValue } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../../theme';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { colors, radius } from '../../theme';
 import type { IconName } from '../../components/ui';
 
 function tabIcon(active: IconName, inactive: IconName) {
@@ -17,23 +17,34 @@ function tabIcon(active: IconName, inactive: IconName) {
 const hidden = { href: null } as const;
 
 // expo-router 58 replaced the `initialRouteName` prop with `anchor`
-export const unstable_settings = { anchor: 'explore' };
+export const unstable_settings = { anchor: 'home' };
 
 /**
- * Tabs: Explore · My Events · Communities · Chats · Profile.
- * Create lives in a floating + button on Explore / My Events.
- * Notifications open from the header bell.
+ * Tabs: Home · Events · Communities · Saved · Profile.
+ * Create lives in a floating + button on Events.
+ * Chats and notifications open from the icons in Home's header.
  */
 export default function TabsLayout() {
   return (
     <Tabs
-      // Needed for the anchor: back from a hidden tab returns to Explore
+      // Needed for the anchor: back from a hidden tab returns to Home
       backBehavior="initialRoute"
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+        tabBarActiveTintColor: colors.brand,
+        tabBarInactiveTintColor: colors.textSecondary,
+        tabBarActiveBackgroundColor: colors.brandSoft,
+        // Small enough for "Communities" to fit a fifth of a narrow phone
+        tabBarLabelStyle: {
+          fontSize: 10,
+          fontWeight: '600',
+          marginHorizontal: -4,
+        },
+        tabBarItemStyle: {
+          borderRadius: radius.md,
+          marginHorizontal: 1,
+          overflow: 'hidden',
+        },
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
@@ -45,16 +56,16 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen
-        name="explore"
+        name="home"
         options={{
-          title: 'Explore',
-          tabBarIcon: tabIcon('compass', 'compass-outline'),
+          title: 'Home',
+          tabBarIcon: tabIcon('home', 'home-outline'),
         }}
       />
       <Tabs.Screen
         name="my-events"
         options={{
-          title: 'My Events',
+          title: 'Events',
           tabBarIcon: tabIcon('calendar', 'calendar-outline'),
         }}
       />
@@ -62,17 +73,20 @@ export default function TabsLayout() {
         name="communities"
         options={{
           title: 'Communities',
-          tabBarIcon: tabIcon('people', 'people-outline'),
+          tabBarIcon: ({ focused, color }) => (
+            <MaterialCommunityIcons
+              name={focused ? 'account-group' : 'account-group-outline'}
+              size={26}
+              color={color as string}
+            />
+          ),
         }}
       />
       <Tabs.Screen
-        name="messages"
+        name="saved"
         options={{
-          title: 'Chats',
-          tabBarIcon: tabIcon(
-            'chatbubble-ellipses',
-            'chatbubble-ellipses-outline'
-          ),
+          title: 'Saved',
+          tabBarIcon: tabIcon('bookmark', 'bookmark-outline'),
         }}
       />
       <Tabs.Screen
@@ -83,13 +97,10 @@ export default function TabsLayout() {
         }}
       />
 
-      {/* Not tabs — reachable via navigation */}
+      {/* Redirects only. Pushing a hidden tab lands on Home instead, so pages
+          opened from elsewhere belong outside this group. */}
       <Tabs.Screen name="index" options={hidden} />
-      <Tabs.Screen name="home" options={hidden} />
-      <Tabs.Screen name="discover" options={hidden} />
       <Tabs.Screen name="create" options={hidden} />
-      <Tabs.Screen name="calendar" options={hidden} />
-      <Tabs.Screen name="notifications" options={hidden} />
     </Tabs>
   );
 }

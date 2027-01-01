@@ -12,6 +12,22 @@ export function profilePlace(city?: string | null, state?: string | null) {
 }
 
 /**
+ * Coordinates for an address or city, or null when it can't be found (or, on
+ * Android, when the user hasn't allowed location access).
+ */
+export async function geocodePlace(
+  place: string
+): Promise<NearLocation | null> {
+  try {
+    const [match] = await Location.geocodeAsync(place);
+    return match ? { lat: match.latitude, lng: match.longitude } : null;
+  } catch (e) {
+    console.warn('Could not geocode', e);
+    return null;
+  }
+}
+
+/**
  * Where to sort results from: the user's profile city and state geocoded on
  * the device, otherwise the device location if the user allows it. Null when
  * neither is available, in which case results stay sorted by date.
@@ -20,16 +36,9 @@ export async function getUserLocation(
   city?: string | null,
   state?: string | null
 ): Promise<UserLocation | null> {
-  const place = profilePlace(city, state);
   if (city?.trim()) {
-    try {
-      const [match] = await Location.geocodeAsync(place);
-      if (match) {
-        return { lat: match.latitude, lng: match.longitude, source: 'profile' };
-      }
-    } catch (e) {
-      console.warn('Could not geocode profile city', e);
-    }
+    const match = await geocodePlace(profilePlace(city, state));
+    if (match) return { ...match, source: 'profile' };
   }
 
   try {

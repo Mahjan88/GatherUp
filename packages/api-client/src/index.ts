@@ -9,6 +9,12 @@ import { TicketmasterApi } from './ticketmaster.js';
 
 export { ApiClient, ApiError, type ClientConfig } from './client.js';
 export type {
+  CommunityEvent,
+  EventSummary,
+  InvitedEvent,
+  JoinedEvent,
+} from './events.js';
+export type {
   NearLocation,
   TicketmasterSearchResponse,
 } from './ticketmaster.js';

@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { EventCardData, RsvpStatus, Person } from '../types/event';
+import { useSavedEvents } from '../lib/saved';
 import { AvatarStack, Badge, Avatar } from './ui';
 import { colors, radius, typography, shadows } from '../theme';
 
@@ -83,7 +83,8 @@ export default function EventCard({
   onMore,
 }: EventCardProps) {
   const router = useRouter();
-  const [saved, setSaved] = useState(false);
+  const { isSaved, toggleSaved } = useSavedEvents();
+  const saved = isSaved(event.id);
   const open = () => router.push(`/event/${event.id}`);
   const going = goingCount ?? event.attendees?.length ?? 0;
   const people = (event.attendees ?? []).map((a) => ({
@@ -169,7 +170,9 @@ export default function EventCard({
         <Cover uri={event.image} style={styles.featureImage} />
         <TouchableOpacity
           style={styles.saveBtn}
-          onPress={() => setSaved((s) => !s)}
+          onPress={() => toggleSaved(event.id)}
+          accessibilityRole="button"
+          accessibilityLabel={saved ? 'Remove from saved' : 'Save'}
           hitSlop={8}
         >
           <Ionicons

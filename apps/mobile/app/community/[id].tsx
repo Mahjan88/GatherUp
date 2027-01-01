@@ -28,6 +28,7 @@ import {
 } from '../../components/ui';
 import { colors, radius, spacing, typography, GUTTER } from '../../theme';
 import { supabase } from '../../lib/supabase';
+import { useCommunityFollows } from '../../lib/communities';
 import { useAuth } from '../../contexts/AuthContext';
 
 type CommunityCategory =
@@ -147,7 +148,6 @@ async function fetchCommunityDetail(id: string, userId?: string) {
     community: community as CommunityDetail,
     upcomingEvents,
     isMember: memberRes.data?.status === 'active',
-    isFollowing: !!followRes.data,
     notify: followRes.data?.notify ?? true,
   };
 }
@@ -166,14 +166,13 @@ export default function CommunityDetailScreen() {
   const upcomingEvents = data?.upcomingEvents ?? [];
   const [isMember, setIsMember] = useState(false);
   const [notifyOnEvents, setNotifyOnEvents] = useState(true);
-  // TODO: Wire to community follows API (POST/DELETE /api/communities/:id/follow)
-  const [isFollowing, setIsFollowing] = useState(false);
+  const follows = useCommunityFollows();
+  const isFollowing = follows.isFollowing(String(id));
   const [tab, setTab] = useState<CommunityTab>('events');
 
   useEffect(() => {
     if (!data) return;
     setIsMember(data.isMember);
-    setIsFollowing(data.isFollowing);
     setNotifyOnEvents(data.notify);
   }, [data]);
 
@@ -346,7 +345,7 @@ export default function CommunityDetailScreen() {
               label={isFollowing ? 'Following' : 'Follow'}
               variant="outline"
               size="md"
-              onPress={() => setIsFollowing(!isFollowing)}
+              onPress={() => follows.toggleFollow(String(id))}
               style={{ flex: 1 }}
             />
             {isMember && (
